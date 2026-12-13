@@ -1,6 +1,6 @@
 """
 Checks .github/scripts/descriptions.py: reading the required sections from the
-issue forms, and finding them in an issue's description.
+issue forms and the PR template, and finding them in a description.
 
   .venv/bin/python tests/test_descriptions.py
 """
@@ -9,7 +9,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from descriptions import Field, Template, find_problems, load_templates  # noqa: E402
+from descriptions import (  # noqa: E402
+    PR_MIN_LENGTH, PR_TEMPLATE_FILE, Field, Template, find_problems, load_pr_template,
+    load_templates)
 # tests/ is on the path: this file's folder
 from fake_issues import CONTEXT, DONE, FILLED, STEPS, TASK, form_body  # noqa: E402
 
@@ -38,6 +40,21 @@ body:
       label: Notes
 """
 
+PR_TEMPLATE = """\
+Closes #
+
+### What
+<!-- What changed. Optional sections come later. -->
+
+### Notes
+<!-- Optional. Anything else. -->
+
+### Plain
+```md
+### Not a section
+```
+"""
+
 failures: list[str] = []
 
 
@@ -54,7 +71,7 @@ def test_templates() -> None:
         (folder / "question.yml").write_text(CHORE_FORM.replace("type: Chore\n", ""))
         (folder / "chore.yml").write_text(CHORE_FORM)
         fields = (Field("What", True, 5), Field("Where", True, 1), Field("Notes", False, 1))
-        check(load_templates(folder) == {"chore": Template("Chore", "chore.yml", fields)},
+        check(load_templates(folder) == {"chore": Template("Chore", "Chore", "chore.yml", fields)},
               "forms are read by type, skipping config.yml, forms without a type and markdown")
 
         (folder / "chore_copy.yml").write_text(CHORE_FORM)
@@ -79,6 +96,29 @@ def test_templates() -> None:
             rest = {other: answer for other, answer in answers.items() if other != label}
             caught &= find_problems(fields, form_body(rest)) == [(label, "missing")]
         check(caught, f"{issue_type}: leaving out any required section is caught")
+
+
+def test_pr_template() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "pull_request_template.md"
+        path.write_text(PR_TEMPLATE)
+        expected = (Field("What", True, PR_MIN_LENGTH), Field("Notes", False, 1),
+                    Field("Plain", True, PR_MIN_LENGTH))
+        check(load_pr_template(path) == expected,
+              "the PR template has a section per heading, optional only if its hint starts with "
+              "Optional, and headings in code blocks don't count")
+
+    fields = load_pr_template()
+    required = [field.label for field in fields if field.required]
+    check(required == ["Changes", "How it was checked"],
+          "the real PR template's required sections are Changes and How it was checked, as "
+          "CONTRIBUTING says")
+    check(find_problems(fields, PR_TEMPLATE_FILE.read_text())
+          == [(label, "empty") for label in required],
+          "the real PR template, left untouched, has every required section empty")
+    answers = {field.label: "x" * field.min_length for field in fields}
+    check(find_problems(fields, form_body(answers)) == [],
+          "the real PR template's sections filled to min_length pass")
 
 
 def test_sections() -> None:
@@ -126,10 +166,19 @@ def test_sections() -> None:
               f"a heading in {way} doesn't count")
     check(find_problems(TASK, form_body(FILLED | {"Steps": "<!-- List the steps here -->"}))
           == [("Steps", "empty")], "a section with only an HTML comment is empty")
+    shown_ways = {"a sentence": "Hints start with <!-- and say Optional.",
+                  "a code span": "Write `<!--` to start a hint."}
+    for way, text in shown_ways.items():
+        body = form_body(FILLED | {"Steps": f"{STEPS}\n{text}",
+                                   "Done when": f"<!-- What done means -->\n{DONE}"})
+        check(find_problems(TASK, body) == [] and find_problems(TASK, body.replace("\n", "\r\n"))
+              == [], f"a <!-- in {way} that isn't closed in its paragraph doesn't hide the "
+                     f"headings after it, as GitHub shows it as text")
 
 
 def main() -> None:
     test_templates()
+    test_pr_template()
     test_sections()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)

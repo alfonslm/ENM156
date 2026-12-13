@@ -1,7 +1,6 @@
 """
-Reads the issue forms in .github/ISSUE_TEMPLATE/, and finds the sections their fields
-stand for in a description. It's kept apart from check_issues.py, so other scripts can
-use it without importing that one.
+Reads the issue forms in .github/ISSUE_TEMPLATE/ and the PR template, and finds the
+sections they ask for in a description.
 
 A section is a heading with the field's label, at any level, in any case and with
 or without a colon, and the text under it. The text runs until the next heading
@@ -23,13 +22,20 @@ from pathlib import Path
 
 import yaml
 
+ROOT = Path(__file__).resolve().parents[2]  # the repository: this file is in .github/scripts/
 TEMPLATE_PATH = ".github/ISSUE_TEMPLATE"
-TEMPLATE_FOLDER = Path(__file__).resolve().parents[2] / TEMPLATE_PATH
+TEMPLATE_FOLDER = ROOT / TEMPLATE_PATH
 NO_RESPONSE = "_No response_"  # what GitHub writes for an optional field left empty
+PR_TEMPLATE_PATH = ".github/pull_request_template.md"
+PR_TEMPLATE_FILE = ROOT / PR_TEMPLATE_PATH
+PR_MIN_LENGTH = 20  # for each required section of a PR description
 
 HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")  # group 1: its text
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")  # ``` or ~~~, then e.g. a language name
-HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# A comment that starts a line may run over blank lines. One inside a paragraph has to end
+# in it, or GitHub shows the <!-- as text.
+HTML_COMMENT = re.compile(r"^ {0,3}<!--.*?-->|<!--(?:(?!\n[ \t\r]*\n).)*?-->",
+                          re.MULTILINE | re.DOTALL)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +48,7 @@ class Field:
 @dataclass(frozen=True, slots=True)
 class Template:
     name: str  # as shown when choosing a template, e.g. "Bug report"
+    issue_type: str  # the type it sets, e.g. "Bug"
     file: str  # e.g. "bug.yml"
     fields: tuple[Field, ...]
 
@@ -75,8 +82,33 @@ def load_templates(folder: Path = TEMPLATE_FOLDER) -> Templates:
             raise ValueError(f"{path.name}: another issue form already sets type {form['type']}")
         fields = tuple(read_field(element) for element in form["body"]
                        if element["type"] != "markdown")
-        templates[issue_type] = Template(name=form["name"], file=path.name, fields=fields)
+        templates[issue_type] = Template(name=form["name"], issue_type=form["type"],
+                                         file=path.name, fields=fields)
     return templates
+
+
+def load_pr_template(path: Path = PR_TEMPLATE_FILE) -> tuple[Field, ...]:
+    """The PR template's sections, in order: one per heading, with the text under it.
+    A section is required, at least PR_MIN_LENGTH characters long, unless the first
+    HTML comment under its heading, its hint, starts with "Optional"."""
+    sections: dict[str, list[str]] = {}
+    current: list[str] | None = None  # lines of the section being read
+    fence = ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        heading = None if fence else HEADING.fullmatch(line)
+        if heading and heading.group(1):
+            current = sections.setdefault(heading.group(1), [])
+            continue
+        fence = update_fence(fence, line)
+        if current is not None:
+            current.append(line)
+    fields = []
+    for label, lines in sections.items():
+        hint = HTML_COMMENT.search("\n".join(lines))
+        optional = hint is not None and hint.group(0)[len("<!--"):].lstrip().startswith("Optional")
+        fields.append(Field(label, required=not optional,
+                            min_length=1 if optional else PR_MIN_LENGTH))
+    return tuple(fields)
 
 
 def update_fence(fence: str, line: str) -> str:

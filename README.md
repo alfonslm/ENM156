@@ -203,7 +203,10 @@ Or one at a time:
 .venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
 .venv/bin/python tests/test_scripts.py        # the scripts that need data, end to end on a tiny fake dataset (~1 min)
 .venv/bin/python tests/test_plot_runs.py      # plot_runs.py reads the latest session of each log.txt
-.venv/bin/python tests/test_check_issues.py   # the issue check: sections from the issue forms, deleted issues
+.venv/bin/python tests/test_descriptions.py   # required sections from the issue forms and the PR template, found in a description
+.venv/bin/python tests/test_check_issues.py   # the issue check: its comment and label, closed and deleted issues
+.venv/bin/python tests/test_check_prs.py      # the PR check: what blocks a PR from merging, and the comment that says how to fix it
+.venv/bin/python tests/test_github_api.py     # gh and the comment helpers both checks use, with gh mocked
 ```
 
 ## Checkpoints and data

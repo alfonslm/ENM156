@@ -26,13 +26,13 @@ from urllib.parse import quote
 
 from descriptions import (TEMPLATE_PATH, Template, Templates, find_problems, load_templates,
                           normalize)
+from github_api import REPO, fetch_all, gh, sync_comment
 
 LABEL = "bad description"
 LABEL_COLOR = "ff0000"
 LABEL_DESCRIPTION = ("The description lacks sections its issue type needs. "
                      "Goes away by itself once fixed.")
 MARKER = "<!-- check_issues.py -->"  # starts this script's comments, so it can find them again
-REPO = "repos/{owner}/{repo}"  # gh fills in the repository of the current folder, or of GH_REPO
 
 
 def review(issue: dict, templates: Templates) -> tuple[str | None, str]:
@@ -62,12 +62,6 @@ def comment_text(template: Template, problems: list[tuple[str, str]], repo_url: 
             f"fixed.")
 
 
-def gh(*args: str) -> str:
-    """Run the GitHub CLI and return what it prints. Its errors go straight to the terminal."""
-    result = subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, encoding="utf-8")
-    return result.stdout
-
-
 def fetch_issue(number: int) -> dict | None:
     """The issue, or None if it was deleted (HTTP 410). An issue can be deleted between
     the event that starts the workflow and this run, which isn't an error. Any other
@@ -86,17 +80,8 @@ def fetch_issue(number: int) -> dict | None:
 
 def fetch_open_issues() -> list[dict]:
     """Every open issue. The API lists pull requests as issues too, so they're left out."""
-    lines = gh("api", "--paginate", f"{REPO}/issues?state=open&per_page=100", "--jq", ".[]")
-    return [issue for issue in map(json.loads, lines.splitlines()) if "pull_request" not in issue]
-
-
-def find_comment(issue: dict) -> dict | None:
-    """This script's comment on the issue, if there is one."""
-    if issue["comments"] == 0:
-        return None
-    lines = gh("api", "--paginate", f"{REPO}/issues/{issue['number']}/comments", "--jq", ".[]")
-    comments = map(json.loads, lines.splitlines())
-    return next((comment for comment in comments if comment["body"].startswith(MARKER)), None)
+    issues = fetch_all(f"{REPO}/issues?state=open&per_page=100")
+    return [issue for issue in issues if "pull_request" not in issue]
 
 
 @functools.cache  # runs once, however many issues get the label
@@ -122,28 +107,6 @@ def sync_label(issue: dict, wanted: bool, dry_run: bool) -> str | None:
     return "add label" if wanted else "remove label"
 
 
-def sync_comment(issue: dict, wanted: str | None, dry_run: bool) -> str | None:
-    """Post, update or delete this script's comment so it says `wanted`, and say which."""
-    existing = find_comment(issue)
-    if existing is None:
-        if wanted is None:
-            return None
-        call = ["api", f"{REPO}/issues/{issue['number']}/comments", "-f", f"body={wanted}"]
-        action = "post comment"
-    elif wanted is None:
-        call = ["api", "--method", "DELETE", f"{REPO}/issues/comments/{existing['id']}"]
-        action = "delete comment"
-    elif existing["body"].replace("\r\n", "\n") != wanted:
-        call = ["api", "--method", "PATCH", f"{REPO}/issues/comments/{existing['id']}",
-                "-f", f"body={wanted}"]
-        action = "update comment"
-    else:
-        return None
-    if not dry_run:
-        gh(*call)
-    return action
-
-
 def check_issue(issue: dict, templates: Templates, dry_run: bool) -> bool:
     """Bring an issue's label and comment in line with its description, and print a line
     about it. Returns whether anything changed, or would have in a dry run."""
@@ -151,8 +114,9 @@ def check_issue(issue: dict, templates: Templates, dry_run: bool) -> bool:
         print(f"#{issue['number']} skipped: not an open issue")
         return False
     comment, why = review(issue, templates)
-    actions = [action for action in (sync_label(issue, comment is not None, dry_run),
-                                     sync_comment(issue, comment, dry_run)) if action]
+    actions = [action for action in (
+        sync_label(issue, comment is not None, dry_run),
+        sync_comment(issue["number"], issue["comments"], MARKER, comment, dry_run)) if action]
     print(f"#{issue['number']} {why}" + (f" -> {', '.join(actions)}" if actions else ""))
     return bool(actions)
 
