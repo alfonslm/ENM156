@@ -10,7 +10,7 @@ from pathlib import Path
 
 import torch
 
-from .config import MODEL_SECTIONS, SETTINGS, UNCHECKED, check_value, merge, resolve_path
+from .config import MODEL_SECTIONS, SETTINGS, UNCHECKED, check_kind, check_range, merge, resolve_path
 from .nets import MLP, TCN
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
@@ -215,8 +215,9 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
                     checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
     stft/model settings of cfg; returns (model, cfg used). Stops if a stored
-    setting has a value SETTINGS doesn't allow; with checked=False
-    (--unchecked-settings) it only warns."""
+    setting has a value SETTINGS doesn't allow. With checked=False
+    (--unchecked-settings) a number outside its limits only gives a warning,
+    to load a checkpoint saved before that limit; a wrong type or choice stops."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
@@ -227,14 +228,24 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
         stored["model"].setdefault("mask_bound", 0)
         stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
         # these settings skip load_config, so they're checked here; settings that no longer exist are left alone
-        problems = [problem for section, keys in stored.items() for key, value in keys.items()
-                    if key in SETTINGS.get(section, {})
-                    if (problem := check_value(f"{section}.{key}", value, SETTINGS[section][key]))]
-        if problems and checked:
-            raise SystemExit(f"{path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems)
-                             + f"\n(to load it anyway, run with {UNCHECKED})")
-        if problems:
-            print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems),
+        wrong_kind: list[str] = []
+        out_of_range: list[str] = []
+        for section, keys in stored.items():
+            for key, value in keys.items():
+                setting = SETTINGS.get(section, {}).get(key)
+                if setting is None:
+                    continue
+                name = f"{section}.{key}"
+                if problem := check_kind(name, value, setting):
+                    wrong_kind.append(problem)
+                elif problem := check_range(name, value, setting):
+                    out_of_range.append(problem)
+        if wrong_kind or (out_of_range and checked):
+            hint = "" if wrong_kind else f"\n(to load it anyway, run with {UNCHECKED})"
+            raise SystemExit(f"{path} holds settings SETTINGS doesn't allow:\n  "
+                             + "\n  ".join([*wrong_kind, *out_of_range]) + hint)
+        if out_of_range:
+            print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(out_of_range),
                   file=sys.stderr)
         merge(cfg, stored)
         state = checkpoint["state_dict"]

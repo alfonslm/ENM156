@@ -5,9 +5,10 @@ Settings layers, lowest precedence first:
   3. --config FILE and --set section.key=value, in the order given
 
 Every layer is checked against SETTINGS: unknown settings and invalid values stop
-the run (SystemExit). --unchecked-settings only prints them as warnings, for one
-run, to try a setting before adding it to SETTINGS and config.toml. It is a flag,
-never a setting, so it can't stay on by mistake.
+the run (SystemExit). --unchecked-settings lets unknown settings through with a
+warning, for one run, to try a setting before adding it to SETTINGS and config.toml.
+It is a flag, never a setting, so it can't stay on by mistake. It never lets an
+invalid value of a setting in SETTINGS through, so code can rely on those values.
 
 A training run saves its settings to config.toml in its output folder, so
 --config runs/<run>/config.toml repeats its settings.
@@ -17,6 +18,7 @@ import difflib
 import json
 import math
 import os
+import re
 import shlex
 import sys
 import tomllib
@@ -65,6 +67,11 @@ def _kind_name(kind: type | tuple[type, ...]) -> str:
 
 def check_value(path: str, value: object, setting: Setting) -> str | None:
     """What is wrong with `value` for the setting `path` ("section.key"), or None if it's valid."""
+    return check_kind(path, value, setting) or check_range(path, value, setting)
+
+
+def check_kind(path: str, value: object, setting: Setting) -> str | None:
+    """The type and choices part of check_value. Nothing lets these problems through."""
     if not _is_kind(value, setting.kind):
         return f"{path} must be {_kind_name(setting.kind)}, got {value!r} ({type(value).__name__})"
     if isinstance(value, list) and setting.item is not None:
@@ -74,6 +81,12 @@ def check_value(path: str, value: object, setting: Setting) -> str | None:
                         f"got {element!r} ({type(element).__name__})")
     if setting.choices is not None and value not in setting.choices:
         return f"{path} must be one of {', '.join(map(repr, setting.choices))}, got {value!r}"
+    return None
+
+
+def check_range(path: str, value: object, setting: Setting) -> str | None:
+    """The limits part of check_value (finite, minimum, maximum, the setting's own check),
+    for a value check_kind accepts."""
     for number in value if isinstance(value, list) else (value,):
         if not isinstance(number, (int, float)) or isinstance(number, bool):
             continue
@@ -260,26 +273,68 @@ def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
     return f"; did you mean {form.format(close[0])}?" if close else ""
 
 
-def check_layer(layer: Mapping[str, Any], source: str) -> list[str]:
-    """Problems in one layer (a file or --set item), each naming its source: unknown
-    sections and settings (with the closest real name), and values SETTINGS doesn't allow."""
+@dataclass(frozen=True, slots=True)
+class Problem:
+    """One problem in a layer of settings.
+      message  what is wrong and where it came from
+      unknown  True for a setting or section SETTINGS doesn't have, which UNCHECKED
+               lets through; every other problem always stops the run"""
+    message: str
+    unknown: bool = False
+
+
+def _is_bare(name: str) -> bool:
+    """Whether `name` can be written to a run's config.toml as it is."""
+    return re.fullmatch(r"[A-Za-z0-9_-]+", name) is not None
+
+
+def _is_plain(value: object) -> bool:
+    """Whether `value` is a string, a number, true/false, or a list of those."""
+    if isinstance(value, list):
+        return all(_is_plain(element) for element in value)
+    return isinstance(value, (bool, int, float, str))
+
+
+def _check_unknown(path: str, key: str, value: object, source: str) -> str | None:
+    """What stops the unknown setting `path` from being saved in a run's config.toml, or None."""
+    if not _is_bare(key):
+        return f"{path} can't be a setting name: only letters, digits, _ and - (from {source})"
+    if not _is_plain(value):
+        return (f"{path} must be a string, a number, true/false or a list of those, "
+                f"got {value!r} (from {source})")
+    return None
+
+
+def check_layer(layer: Mapping[str, Any], source: str) -> list[Problem]:
+    """Problems in one layer (a file or --set item), in the order found, each naming its
+    source: unknown sections and settings (with the closest real name), values SETTINGS
+    doesn't allow, and names or values a run's config.toml can't hold."""
     paths = [f"{section}.{key}" for section, keys in SETTINGS.items() for key in keys]
-    problems = []
+    problems: list[Problem] = []
     for section, keys in layer.items():
-        if section not in SETTINGS:
-            problems.append(f"unknown section [{section}] (from {source})"
-                            + _did_you_mean(section, list(SETTINGS), "[{}]"))
-        elif not isinstance(keys, dict):
-            problems.append(f"{section} must be a [section] of settings, not a single value (from {source})")
-        else:
-            for key, value in keys.items():
-                path = f"{section}.{key}"
-                if key not in SETTINGS[section]:
-                    problems.append(f"unknown setting {path} (from {source})" + _did_you_mean(path, paths))
-                elif isinstance(value, dict):
-                    problems.append(f"{path} is a single setting, not a [section] (from {source})")
-                elif problem := check_value(path, value, SETTINGS[section][key]):
-                    problems.append(f"{problem} (from {source})")
+        if not isinstance(keys, dict):
+            problems.append(Problem(
+                f"{section} must be a [section] of settings, not a single value (from {source})"))
+            continue
+        known = SETTINGS.get(section)
+        if known is None:
+            suggestion = _did_you_mean(section, list(SETTINGS), "[{}]")
+            problems.append(Problem(f"unknown section [{section}] (from {source}){suggestion}", unknown=True))
+            if not _is_bare(section):
+                problems.append(Problem(
+                    f"[{section}] can't be a section name: only letters, digits, _ and - (from {source})"))
+        for key, value in keys.items():
+            path = f"{section}.{key}"
+            if known is None or key not in known:
+                if known is not None:
+                    suggestion = _did_you_mean(path, paths)
+                    problems.append(Problem(f"unknown setting {path} (from {source}){suggestion}", unknown=True))
+                if problem := _check_unknown(path, key, value, source):
+                    problems.append(Problem(problem))
+            elif isinstance(value, dict):
+                problems.append(Problem(f"{path} is a single setting, not a [section] (from {source})"))
+            elif problem := check_value(path, value, known[key]):
+                problems.append(Problem(f"{problem} (from {source})"))
     return problems
 
 
@@ -331,14 +386,23 @@ def read_layers(overrides: Sequence[str]) -> list[tuple[dict[str, Any], str]]:
 
 def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
     """Merged settings of every layer (see the module docstring). Stops with SystemExit
-    listing every problem, or only prints them as warnings if UNCHECKED is in `overrides`."""
+    listing every problem. If UNCHECKED is in `overrides`, unknown settings and sections
+    are printed as warnings instead, and only the other problems stop it."""
     layers = read_layers(overrides)
     problems = [problem for layer, source in layers for problem in check_layer(layer, source)]
-    if problems and UNCHECKED not in overrides:
-        raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems)
-                         + f"\n(to try settings that aren't in SETTINGS yet, run with {UNCHECKED})")
-    if problems:
-        print("Warning, these settings would stop a checked run:\n  " + "\n  ".join(problems), file=sys.stderr)
+    unchecked = UNCHECKED in overrides
+    warnings = [problem.message for problem in problems if problem.unknown and unchecked]
+    stopping = [problem.message for problem in problems if not (problem.unknown and unchecked)]
+    if warnings:
+        print("Warning, these settings would stop a checked run:\n  " + "\n  ".join(warnings),
+              file=sys.stderr)
+    if stopping and unchecked:
+        raise SystemExit(f"Problems with the settings that {UNCHECKED} doesn't let through:\n  "
+                         + "\n  ".join(stopping))
+    if stopping:
+        can_try = all(problem.unknown for problem in problems)  # the flag would let every problem through
+        hint = f"\n(to try settings that aren't in SETTINGS yet, run with {UNCHECKED})" if can_try else ""
+        raise SystemExit("Problems with the settings:\n  " + "\n  ".join(stopping) + hint)
     cfg: dict[str, Any] = {}
     for layer, _ in layers:
         merge(cfg, layer)
@@ -353,8 +417,9 @@ def add_config_args(ap: argparse.ArgumentParser) -> None:
                     help="Read settings from a TOML file, e.g. experiments/snn-1x256.toml or a run's "
                          "config.toml (repeatable; applied in order with --set).")
     ap.add_argument(UNCHECKED, action="append_const", dest="set", const=UNCHECKED,
-                    help="Print problems with the settings as warnings instead of stopping, for this run "
-                         "only: to try a setting before adding it to SETTINGS and config.toml.")
+                    help="Let settings that aren't in SETTINGS through with a warning, for this run only: "
+                         "to try a setting before adding it to SETTINGS and config.toml. An invalid value "
+                         "of a setting that is in SETTINGS always stops the run.")
 
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.

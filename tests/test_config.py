@@ -5,8 +5,11 @@ Checks the settings files, without a dataset:
     suggesting the closest real name
   - a value of the wrong type, outside its choices or limits is refused,
     naming where it came from
-  - --unchecked-settings turns the refusals into warnings for one run
-  - a checkpoint with values SETTINGS doesn't allow is refused, unless unchecked
+  - --unchecked-settings lets unknown settings through with a warning for one
+    run, but never an invalid value of a known setting, a key outside a section,
+    or a name or value that a run's config.toml can't hold
+  - a checkpoint with values SETTINGS doesn't allow is refused; unchecked, only
+    a number outside its limits is let through
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
   - SETTINGS (src/denoiser/config.py) and config.toml list the same settings, and
@@ -57,6 +60,12 @@ def refused(fn: Callable[[], object]) -> bool:
     return False
 
 
+def unchecked_refusal(*args: str) -> str:
+    """The message --unchecked-settings with `args` stops with ("" if it doesn't), its warnings hidden."""
+    with contextlib.redirect_stderr(io.StringIO()):
+        return refusal(lambda: parse(["--unchecked-settings", *args]))
+
+
 def refusal(fn: Callable[[], object]) -> str:
     """The message `fn` stops with, or "" if it doesn't stop."""
     try:
@@ -95,6 +104,9 @@ def main() -> None:
               "a table where a single setting belongs is refused")
         message = refusal(lambda: parse(["--set", "train.epoch=5", "--set", "stft.hopp=64"]))
         check("train.epoch" in message and "stft.hopp" in message, "every unknown setting is listed at once")
+        message = refusal(lambda: parse(["--set", "train.lr=0", "--set", "train.epoch=5", "--set", "stft.hop=0"]))
+        check(message.index("train.lr") < message.index("train.epoch") < message.index("stft.hop"),
+              "the problems are listed in the order the settings were given")
         check(parse(["--set", "train.epochs=5"])["train"]["epochs"] == 5, "a valid --set still works")
 
         # values SETTINGS doesn't allow are refused, naming where they came from
@@ -127,34 +139,81 @@ def main() -> None:
         check(f"(from --config {bad_value})" in refusal(lambda: parse(["--config", str(bad_value)])),
               "a bad value in a --config file is refused, naming the file")
 
-        # --unchecked-settings: the same problems, only as warnings, for this run
+        # --unchecked-settings: unknown settings become warnings, for this run
         check("run with --unchecked-settings" in refusal(lambda: parse(["--set", "train.epoch=5"])),
-              "a refusal says how to try the setting anyway")
+              "a refusal of an unknown setting says how to try it anyway")
+        check("--unchecked-settings" not in refusal(lambda: parse(["--set", "train.lr=0"])),
+              "a refusal of an invalid value doesn't suggest the flag")
+        check("--unchecked-settings" not in refusal(lambda: parse(["--set", "train.epoch=5", "--set", "train.lr=0"])),
+              "nor does one of an unknown setting and an invalid value, which the flag wouldn't fix")
         warnings = io.StringIO()
         with contextlib.redirect_stderr(warnings):
-            cfg = parse(["--set", "train.epoch=5", "--unchecked-settings", "--set", "train.lr=0"])
-        check(cfg["train"]["epoch"] == 5 and cfg["train"]["lr"] == 0,
-              "--unchecked-settings loads unknown settings and values SETTINGS doesn't allow")
-        check("unknown setting train.epoch" in warnings.getvalue() and "train.lr must be" in warnings.getvalue(),
-              "--unchecked-settings still prints every problem")
+            cfg = parse(["--set", "train.epoch=5", "--unchecked-settings", "--set", "new.gain=[1, 2.5]"])
+        check(cfg["train"]["epoch"] == 5 and cfg["new"]["gain"] == [1, 2.5],
+              "--unchecked-settings loads unknown settings and sections")
+        check("unknown setting train.epoch" in warnings.getvalue()
+              and "unknown section [new]" in warnings.getvalue(),
+              "--unchecked-settings prints every unknown setting")
+        save_run_config(cfg, tmp / "unchecked.toml")
+        check(tomllib.loads((tmp / "unchecked.toml").read_text())["new"] == {"gain": [1, 2.5]},
+              "a run's config.toml holds the unknown settings too")
         with contextlib.redirect_stderr(io.StringIO()):
             check(load_config(["train.epoch=5", UNCHECKED])["train"]["epoch"] == 5,
                   "UNCHECKED in load_config's list is the same as --unchecked-settings")
 
-        # a checkpoint holding a value SETTINGS doesn't allow: refused, unless --unchecked-settings
+        # --unchecked-settings never lets an invalid value of a known setting through
+        for item, problem in (("model.type=ssn", "model.type must be one of"),
+                              ("train.lr_schedule=stpe", "train.lr_schedule must be one of"),
+                              ("model.output=msk", "model.output must be one of"),
+                              ("train.save_checkpoints=7", "train.save_checkpoints must be one of"),
+                              ("train.epochs=ten", "train.epochs must be int"),
+                              ("train.lr=0", "train.lr must be greater than 0")):
+            message = unchecked_refusal("--set", item)
+            check(problem in message and "doesn't let through" in message,
+                  f"--unchecked-settings refuses --set {item}")
+        top_level = tmp / "top_level.toml"
+        top_level.write_text("epochs = 5\n")
+        check("epochs must be a [section]" in unchecked_refusal("--config", str(top_level)),
+              "--unchecked-settings refuses a key outside a section")
+        for item, problem in (("train.a.b=1", "train.a.b can't be a setting name"),
+                              ("new set.gain=1", "[new set] can't be a section name")):
+            check(problem in unchecked_refusal("--set", item),
+                  f"--unchecked-settings refuses --set {item!r}: a run's config.toml wouldn't load back")
+        warnings = io.StringIO()
+        with contextlib.redirect_stderr(warnings):
+            message = refusal(lambda: parse(["--unchecked-settings", "--set", "train.epoch=5",
+                                             "--set", "train.lr=0"]))
+        check("train.lr must be" in message and "unknown setting train.epoch" in warnings.getvalue(),
+              "an invalid value stops the run after the warnings, so every problem is shown at once")
+        for item in ("train.new={ a = 1 }", "new.sub={ a = 1 }", "train.new=[{ a = 1 }]", "train.new=2026-01-01"):
+            check("must be a string, a number, true/false or a list of those" in unchecked_refusal("--set", item),
+                  f"--unchecked-settings refuses --set {item}, which a run's config.toml can't hold")
+
+        # a checkpoint holding a number outside its limits: refused, unless --unchecked-settings
         cfg = parse(["--set", "model.hidden=[8]"])
         save_checkpoint(make_model(cfg), cfg, tmp / "model.pt")
         checkpoint = torch.load(tmp / "model.pt", weights_only=True)
         checkpoint["config"]["snn"]["init_gain"] = 0
         torch.save(checkpoint, tmp / "model.pt")
-        check("snn.init_gain must be greater than 0" in refusal(
-                  lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"))),
-              "a checkpoint with a value SETTINGS doesn't allow is refused")
+        message = refusal(lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu")))
+        check("snn.init_gain must be greater than 0" in message and "run with --unchecked-settings" in message,
+              "a checkpoint with a number outside its limits is refused, naming the flag")
+        check(message.startswith(f"{tmp / 'model.pt'} holds settings"), "the refusal names the checkpoint file")
         warnings = io.StringIO()
         with contextlib.redirect_stderr(warnings):
             stopped = refusal(lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"), checked=False))
         check(not stopped and "snn.init_gain must be greater than 0" in warnings.getvalue(),
               "with --unchecked-settings (checked=False) it loads, with a warning")
+
+        # a checkpoint holding a wrong type or choice: refused either way, listing every problem
+        checkpoint["config"]["model"]["type"] = "ssn"
+        torch.save(checkpoint, tmp / "model.pt")
+        for checked in (True, False):
+            message = refusal(lambda checked=checked: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"),
+                                                                      checked=checked))
+            check("model.type must be one of" in message and "snn.init_gain must be" in message
+                  and "--unchecked-settings" not in message,
+                  f"a checkpoint with a choice SETTINGS doesn't have is refused (checked={checked})")
 
         # a run's config.toml: same settings back, minus machine and output settings
         cfg = parse(["--set", "train.epochs=3", "--set", "snn.hidden=[64, 32]", "--set", "model.type=\"snn\""])

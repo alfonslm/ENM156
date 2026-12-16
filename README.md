@@ -112,7 +112,11 @@ unknown setting train.epoch (from --set train.epoch=5); did you mean train.epoch
 ```
 
 To try a setting before adding it to `SETTINGS` and `config.toml`, run with `--unchecked-settings`:
-the problems are then only printed as warnings, for that run.
+unknown settings are then only printed as warnings, for that run. A value that a known setting
+can't have always stops the run, so a typo like `model.type=ssn` never trains a different model
+than the one asked for. The flag also loads a checkpoint that stores a number outside limits
+added after it was saved. A run's saved `config.toml` with such a number is still refused:
+edit or remove that line in the file, since `--set` can't override it.
 
 ### Evaluation
 
