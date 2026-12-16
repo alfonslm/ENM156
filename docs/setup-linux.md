@@ -135,9 +135,14 @@ cp config.local.example.toml config.local.toml
 Open `config.local.toml` and set `data.voicebank_dir` to the folder from step 4. This file is
 yours: it is git-ignored, so anything specific to your machine goes here, such as:
  
-- a smaller `train.batch_size` or `train.max_train` if you run out of memory
-- `data.audio_device = "cpu"` if the training audio doesn't fit in your GPU memory
+- a smaller `pesq.batch_size` or `pesq.crop_seconds` if training runs out of GPU memory; what a
+  batch needs grows with both, and with the model's size (for a spiking model also with
+  `snn.steps_per_frame`)
+- with `data.audio_cache = ""` (each run then holds its own copy of the training audio),
+  `train.train_every = 2` (every 2nd clip, all speakers) or a smaller `train.max_train` if that
+  doesn't fit in RAM. With the cache, the default, too little RAM only makes training slower
 - `data.device = "cpu"` to train without a GPU
+
 The shared defaults live in `config.toml` and are documented inline. Don't put personal
 settings there.
  
@@ -171,7 +176,7 @@ much slower.
 | `Found no NVIDIA driver` or `No CUDA GPUs are available` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
 | `The NVIDIA driver on your system is too old` | Update the NVIDIA driver to 580 or newer. On WSL, update the Windows driver. |
 | `... is not compatible with the current PyTorch installation` or `no kernel image is available for execution on the device` | The PyTorch build doesn't support your GPU. Delete the environment with `rm -rf .venv` and do [step 3](#3-create-the-environment-and-install-dependencies) again with the build for your card. |
-| Out of memory while loading data or training | In `config.local.toml`, lower `train.max_train` or `train.batch_size`, or set `data.audio_device = "cpu"` |
+| Out of memory while loading data or training | In `config.local.toml`: for GPU memory, lower `pesq.batch_size` or `pesq.crop_seconds`; for RAM (only with `data.audio_cache = ""`), set `train.train_every = 2`, lower `train.max_train`, or turn the cache back on |
 | `No train-*.parquet files in ...` | `data.voicebank_dir` points at the wrong folder. See steps 4 and 5. |
 | `Hash Sum mismatch` during `apt install` or `apt update` | The download is being corrupted on the way, which is common on WSL. Switch to HTTPS with the command below the table, then run `sudo apt clean`, `sudo apt update`, and install again. |
 

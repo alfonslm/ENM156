@@ -63,8 +63,9 @@ cp config.local.example.toml config.local.toml   # then set data.voicebank_dir i
 ```
  
 `config.local.toml` is yours and is git-ignored: put anything specific to your machine there,
-such as a smaller `train.batch_size`/`train.max_train`, or `data.audio_device = "cpu"` if the
-training audio doesn't fit in your VRAM.
+such as a smaller `pesq.batch_size` or `pesq.crop_seconds` if a batch doesn't fit in GPU
+memory, or, with `data.audio_cache = ""`, `train.train_every = 2` if the training audio doesn't
+fit in RAM.
 
 ## Running
 
