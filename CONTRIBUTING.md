@@ -148,6 +148,8 @@ Only **Squash and merge** is allowed to keep commit history clean. The branch is
 - Check not only for correctness, but also for readability, security and whether the work done is relevant to the issue at hand.
 - If work, unrelated to the issue was done in a PR, reject and request for it to be split into a separate issue.
 
+**Review stats**: the pinned *Review leaderboard* issue shows reviews, median time to review, comments and PRs opened per person, for the last 30 days and since the course started. [review-stats.yml](.github/workflows/review-stats.yml) updates it after every review and once a day; run it from the Actions tab to update it now.
+
 ## Coding standards
 
 General conventions:

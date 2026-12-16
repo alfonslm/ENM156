@@ -1,0 +1,81 @@
+name: Review stats
+
+# Keeps one issue, "Review leaderboard", up to date with who reviewed what: reviews, median time to review,
+# comments and PRs opened per person, for the last 30 days and since the course started. It edits the issue's
+# description after every submitted review and once a day, so nothing is posted on PRs and nobody gets notified.
+# Pin the issue once to show it at the top of the Issues tab.
+on:
+  pull_request_review:
+    types: [submitted]
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write  # create and edit the leaderboard issue
+
+# One update at a time; a newer one makes an older one unnecessary.
+concurrency:
+  group: review-stats
+  cancel-in-progress: true
+
+env:
+  STATS: totalReviews,timeToReview,totalComments,openedPullRequests
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Last 30 days
+        id: month
+        uses: flowwer-dev/pull-request-stats@6236a6616b9c683d6aff201a289e96b731b9cdd7  # v3.2.3
+        with:
+          period: 30
+          stats: ${{ env.STATS }}
+          sortBy: totalReviews
+          exclude: '/\[bot\]$/i'
+          # No links to flowwer.dev charts: they would send review data to a third-party site in the URL
+          disableLinks: true
+          publishAs: NONE
+
+      - name: Since the course started
+        id: all
+        uses: flowwer-dev/pull-request-stats@6236a6616b9c683d6aff201a289e96b731b9cdd7  # v3.2.3
+        with:
+          period: 120
+          stats: ${{ env.STATS }}
+          sortBy: totalReviews
+          exclude: '/\[bot\]$/i'
+          disableLinks: true
+          publishAs: NONE
+
+      - name: Update the leaderboard issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MONTH: ${{ steps.month.outputs.resultsMd }}
+          ALL: ${{ steps.all.outputs.resultsMd }}
+        run: |
+          LABEL="review stats"
+          TITLE="Review leaderboard"
+          {
+            echo "Who reviewed what, updated automatically by [review-stats.yml](../blob/main/.github/workflows/review-stats.yml) after every review and once a day. Last update: $(date -u '+%Y-%m-%d %H:%M UTC')."
+            echo
+            echo "## Last 30 days"
+            echo
+            printf '%s\n' "${MONTH:-No reviews in this period.}"
+            echo
+            echo "## Since the course started"
+            echo
+            printf '%s\n' "${ALL:-No reviews in this period.}"
+          } > body.md
+          gh label create "$LABEL" --color 0e8a16 --description "The automatic review leaderboard" --force > /dev/null
+          NUMBER=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$NUMBER" ]; then
+            gh issue edit "$NUMBER" --body-file body.md > /dev/null
+          else
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file body.md
+          fi
