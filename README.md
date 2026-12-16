@@ -241,6 +241,8 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `src/denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`, each checked against `SETTINGS`; a run's config.toml |
 | `src/denoiser/data.py` | reading clips from the parquet files, training crops |
 | `src/denoiser/make_mixtures.py` | 8 s train/val mixtures from VoiceBank, VCTK and DEMAND |
+| `src/denoiser/dns4.py` | DNS Challenge 4: download, 16 kHz unpacking, train/val mixtures |
+| `src/denoiser/dnsmos.py` | DNSMOS P.835, a no-reference quality score |
 | `src/denoiser/features.py` | causal / centred STFT, long-window pooling, compression |
 | `src/denoiser/pipeline.py` | model inputs, targets, loss and output for each setting |
 | `src/denoiser/nets.py` | the networks (MLP, TCN) |

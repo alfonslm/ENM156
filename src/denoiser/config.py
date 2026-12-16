@@ -124,6 +124,8 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "train_dir": Setting(str),
         "val_dir": Setting(str),
         "test_dir": Setting(str),
+        "dns4_dir": Setting(str),
+        "dnsmos_model": Setting(str),
         "sample_rate": Setting(int, minimum=1),
         "audio_cache": Setting(str),
         "device": Setting(str),
@@ -424,7 +426,7 @@ def add_config_args(ap: argparse.ArgumentParser) -> None:
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.
 MACHINE_SETTINGS: dict[str, tuple[str, ...]] = {
-    "data": ("voicebank_dir", "train_dir", "val_dir", "test_dir", "audio_cache",
+    "data": ("voicebank_dir", "train_dir", "val_dir", "test_dir", "dns4_dir", "dnsmos_model", "audio_cache",
              "device", "audio_device", "vram_fraction"),
     "mix": ("vctk_dir", "demand_dir", "voicebank_logs"),
 }
