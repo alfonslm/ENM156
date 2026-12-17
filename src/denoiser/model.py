@@ -239,6 +239,17 @@ class LrSchedule:
         return lr
 
 
+def stored_defaults(stored: dict[str, Any]) -> dict[str, Any]:
+    """Fills in, in place, the model settings a checkpoint's stored config lacks because it was
+    saved before they existed, with the values it was trained with. Returns stored."""
+    stored["model"].setdefault("type", "mlp")  # saved before there was a choice
+    # complex_mask checkpoints from before these settings: real/imag input only, no limit
+    stored["model"].setdefault("mag_input", False)
+    stored["model"].setdefault("mask_bound", 0)
+    stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
+    return stored
+
+
 def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
                     checked: bool = True, adopt_rate: bool = False) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
@@ -253,12 +264,7 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
-        stored = checkpoint["config"]
-        stored["model"].setdefault("type", "mlp")  # saved before there was a choice
-        # complex_mask checkpoints from before these settings: real/imag input only, no limit
-        stored["model"].setdefault("mag_input", False)
-        stored["model"].setdefault("mask_bound", 0)
-        stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
+        stored = stored_defaults(checkpoint["config"])
         # these settings skip load_config, so they're checked here; settings that no longer exist are left alone
         wrong_kind: list[str] = []
         out_of_range: list[str] = []
