@@ -1,0 +1,4 @@
+# The demo image's default checkpoints (#119), from the GitHub release that
+# MODELS_RELEASE in demos/web/Dockerfile names. One line each, as
+# `sha256sum <file>` prints it:
+#   <sha256>  <file name>
