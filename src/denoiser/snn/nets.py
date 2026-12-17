@@ -16,7 +16,7 @@ from .neurons import LIF, Leaky, Smooth
 
 
 class SpikingModel(FrameModel):
-    """What every spiking network offers. After forward():
+    """What every spiking network offers. After forward() (or step(), for its frame):
       spike_rate  mean spikes per neuron per time step, with gradient, so a
                   loss can ask for fewer spikes
       stats       {"frames": frames run, "spikes": [spikes of each layer]},
@@ -116,14 +116,17 @@ class LIFNet(SpikingModel):
     def step(self, x, state):
         v, s, u = list(state["v"]), list(state["s"]), state["u"]
         first = self.current(0, x)  # the same in every time step of the frame
+        spikes = [x.new_zeros(()) for _ in self.neurons]  # of each layer, over the frame's time steps
         for _ in range(self.steps_per_frame):
             below = current = None
             for i, lif in enumerate(self.neurons):
                 current = first if i == 0 else self.current(i, below, current)
                 own = self.recurrent[i](s[i]) if self.recurrent is not None else 0
                 s[i], v[i] = lif.step(current + own, v[i])
+                spikes[i] = spikes[i] + s[i].sum()
                 below = s[i]
             y, u = self.readout.step(self.out(below), u)
+        self.count(spikes, x[..., 0].numel())  # stats of this frame, as forward_valid() sets them for a clip
         return self.out_act(y + self.bias), {"v": v, "s": s, "u": u}
 
     def forward_valid(self, x):
