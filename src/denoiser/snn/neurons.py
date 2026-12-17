@@ -6,8 +6,8 @@ A leaky integrate-and-fire (LIF) neuron keeps a membrane potential v:
   spike (output 1, else 0) when v is above the threshold
   a spike takes the threshold off v again (reset by subtraction)
 The spike is a step, which has no slope to train through, so the backward
-pass uses a stand-in (surrogate) slope: that of a fast sigmoid around the
-threshold.
+pass uses a stand-in (surrogate) slope around the threshold, of the shape
+picked with `surrogate` (see surrogate_grad()).
 """
 import math
 
@@ -15,23 +15,48 @@ import torch
 import torch.nn as nn
 
 
+SURROGATES = ("fast_sigmoid", "triangle", "arctan")  # config.py takes these as the choices of snn.surrogate
+
+
+def check_surrogate(shape: str) -> None:
+    if shape not in SURROGATES:
+        raise SystemExit(f"snn.surrogate must be one of {SURROGATES}, got {shape!r}")
+
+
+def surrogate_grad(x: torch.Tensor, slope: float, shape: str = "fast_sigmoid") -> torch.Tensor:
+    """The stand-in slope of a spike at x = potential - threshold, used by every
+    backward pass. Each shape is 1 at the threshold and falls off on both sides,
+    faster for a higher slope:
+      fast_sigmoid  1 / (1 + slope |x|)^2   that of x / (1 + slope |x|)
+      triangle      max(0, 1 - slope |x|)   zero beyond 1 / slope
+      arctan        1 / (1 + (slope x)^2)   that of arctan(slope x) / slope
+    Returns a new tensor; x is left as it is."""
+    a = x.abs().mul_(slope)
+    if shape == "fast_sigmoid":
+        return a.add_(1).square_().reciprocal_()
+    if shape == "triangle":
+        return a.neg_().add_(1).clamp_(min=0)
+    if shape == "arctan":
+        return a.square_().add_(1).reciprocal_()
+    check_surrogate(shape)
+
+
 class _Spike(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, slope):
+    def forward(ctx, x, slope, surrogate):
         ctx.save_for_backward(x)
-        ctx.slope = slope
+        ctx.slope, ctx.surrogate = slope, surrogate
         return (x > 0).to(x.dtype)
 
     @staticmethod
     def backward(ctx, grad):
         (x,) = ctx.saved_tensors
-        return grad / (1 + ctx.slope * x.abs()) ** 2, None
+        return grad * surrogate_grad(x, ctx.slope, ctx.surrogate), None, None
 
 
-def spike(x, slope):
-    """1 where x > 0, else 0. Its gradient is that of x / (1 + slope * |x|):
-    1 at the threshold, falling off on both sides, faster for a higher slope."""
-    return _Spike.apply(x, slope)
+def spike(x, slope, surrogate="fast_sigmoid"):
+    """1 where x > 0, else 0, with surrogate_grad() of that shape as its gradient."""
+    return _Spike.apply(x, slope, surrogate)
 
 
 # run() over a whole sequence with a hand-written backward pass (backpropagation
@@ -76,7 +101,7 @@ class _LIFRun(torch.autograd.Function):
     weights (the spikes of the step before as extra current) -> spikes."""
 
     @staticmethod
-    def forward(ctx, currents, decay, weight, threshold, slope):
+    def forward(ctx, currents, decay, weight, threshold, slope, surrogate):
         n_steps = currents.shape[1]
         shape = (n_steps, currents.shape[0], currents.shape[2])
         before = currents.new_empty(shape)  # membrane potentials before the reset
@@ -93,7 +118,7 @@ class _LIFRun(torch.autograd.Function):
             torch.gt(before[t], threshold, out=spikes[t])
             v = torch.sub(before[t], spikes[t], alpha=threshold)
         ctx.save_for_backward(before, spikes, decay, weight)
-        ctx.threshold, ctx.slope = threshold, slope
+        ctx.threshold, ctx.slope, ctx.surrogate = threshold, slope, surrogate
         return spikes.transpose(0, 1)
 
     @staticmethod
@@ -106,7 +131,7 @@ class _LIFRun(torch.autograd.Function):
         before, spikes, decay, weight = ctx.saved_tensors
         threshold = ctx.threshold
         grad = grad.transpose(0, 1)  # time-major, like the saved tensors
-        surrogate = (before - threshold).abs_().mul_(ctx.slope).add_(1).square_().reciprocal_()
+        surrogate = surrogate_grad(before - threshold, ctx.slope, ctx.surrogate)
         through_spike = surrogate * grad
         kept = (1 - threshold * surrogate).mul_(decay)
         g = torch.empty_like(through_spike)
@@ -122,7 +147,7 @@ class _LIFRun(torch.autograd.Function):
         if weight is not None and ctx.needs_input_grad[2]:
             n = grad.shape[-1]
             g_weight = g[1:].reshape(-1, n).t() @ spikes[:-1].reshape(-1, n)
-        return g.transpose(0, 1), g_decay, g_weight, None, None
+        return g.transpose(0, 1), g_decay, g_weight, None, None, None
 
 
 class Leaky(nn.Module):
@@ -170,13 +195,14 @@ class Leaky(nn.Module):
 class LIF(Leaky):
     """Leaky integrate-and-fire neurons: output 1 (a spike) or 0."""
 
-    def __init__(self, size, decay, threshold=1.0, slope=25.0, learn_decay=True):
+    def __init__(self, size, decay, threshold=1.0, slope=25.0, learn_decay=True, surrogate="fast_sigmoid"):
         super().__init__(size, decay, learn_decay)
-        self.threshold, self.slope = threshold, slope
+        check_surrogate(surrogate)
+        self.threshold, self.slope, self.surrogate = threshold, slope, surrogate
 
     def step(self, current, v, decay=None):
         v = torch.addcmul(current, self.decay if decay is None else decay, v)
-        s = spike(v - self.threshold, self.slope)
+        s = spike(v - self.threshold, self.slope, self.surrogate)
         return s, torch.sub(v, s, alpha=self.threshold)
 
     def run(self, currents, feedback=None):
@@ -184,7 +210,7 @@ class LIF(Leaky):
         if feedback is not None and not (isinstance(feedback, nn.Linear) and feedback.bias is None):
             return self.run_steps(currents, feedback)
         weight = None if feedback is None else feedback.weight
-        return _LIFRun.apply(currents, self.decay, weight, self.threshold, self.slope)
+        return _LIFRun.apply(currents, self.decay, weight, self.threshold, self.slope, self.surrogate)
 
 
 class Smooth(Leaky):

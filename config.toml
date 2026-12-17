@@ -63,6 +63,10 @@ readout_decay = 0.5 # the same for the readout layer: higher = smoother output o
 learn_decay = true # every neuron learns its own decay
 threshold = 1.0 # membrane potential at which a neuron spikes
 surrogate_slope = 5 # steepness of the stand-in gradient of a spike; higher = only neurons near the threshold learn
+surrogate = "fast_sigmoid" # shape of that stand-in gradient, 1 at the threshold: "fast_sigmoid" (sharp peak,
+                           # long tails), "arctan" (wider around the threshold, long tails) or "triangle" (zero
+                           # beyond 1 / surrogate_slope, so neurons far from it don't learn); see
+                           # denoiser/snn/neurons.py. Only changes training: a trained model runs the same
 steps_per_frame = 1 # time steps per frame, all with the same input; more = finer spike timing at that many times the cost
 skip = true # each layer's input current is also added to the next layer's (where they have the same size); helps deep networks train
 norm = true # batch normalisation of each layer's input current; a fixed scale and shift per neuron once trained

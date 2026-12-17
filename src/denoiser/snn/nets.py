@@ -67,14 +67,15 @@ class LIFNet(SpikingModel):
 
     def __init__(self, n_in, n_out, hidden=(256, 256, 256), recurrent=False, decay=0.9,
                  readout_decay=0.5, learn_decay=True, threshold=1.0, slope=25.0,
-                 steps_per_frame=1, out_act=None, skip=False, norm=False, init_gain=1.0, spiking=True):
+                 steps_per_frame=1, out_act=None, skip=False, norm=False, init_gain=1.0, spiking=True,
+                 surrogate="fast_sigmoid"):
         super().__init__()
         self.n_in, self.n_out, self.hidden = n_in, n_out, tuple(hidden)
         self.steps_per_frame = steps_per_frame
         sizes = (n_in, *hidden)
         self.inputs = nn.ModuleList(nn.Linear(a, b) for a, b in zip(sizes, sizes[1:]))
         self.recurrent = nn.ModuleList(nn.Linear(h, h, bias=False) for h in hidden) if recurrent else None
-        self.neurons = nn.ModuleList(LIF(h, decay, threshold, slope, learn_decay) if spiking
+        self.neurons = nn.ModuleList(LIF(h, decay, threshold, slope, learn_decay, surrogate) if spiking
                                      else Smooth(h, decay, threshold, learn_decay) for h in hidden)
         self.out = nn.Linear(hidden[-1], n_out, bias=False)
         self.readout = Leaky(n_out, readout_decay, learn_decay)

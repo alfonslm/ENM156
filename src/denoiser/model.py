@@ -29,7 +29,7 @@ def make_model(cfg):
         snn = cfg["snn"]
         model = LIFNet(n_in, n_out, tuple(snn["hidden"]), snn["recurrent"], snn["decay"], snn["readout_decay"],
                        snn["learn_decay"], snn["threshold"], snn["surrogate_slope"], snn["steps_per_frame"], act,
-                       snn["skip"], snn["norm"], snn["init_gain"], snn["spiking"])
+                       snn["skip"], snn["norm"], snn["init_gain"], snn["spiking"], snn["surrogate"])
         last = model
     else:
         model = MLP(n_in, n_out, tuple(cfg["model"]["hidden"]), act)

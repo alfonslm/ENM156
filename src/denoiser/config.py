@@ -30,6 +30,8 @@ from typing import Any, TextIO
 
 import torch
 
+from .snn.neurons import SURROGATES
+
 
 @dataclass(frozen=True, slots=True)
 class Setting:
@@ -161,6 +163,7 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "learn_decay": Setting(bool),
         "threshold": Setting(float, check=positive),
         "surrogate_slope": Setting(float, check=positive),
+        "surrogate": Setting(str, choices=SURROGATES),
         "steps_per_frame": Setting(int, minimum=1),
         "skip": Setting(bool),
         "norm": Setting(bool),

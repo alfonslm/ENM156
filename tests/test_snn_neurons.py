@@ -1,7 +1,8 @@
 """
 Checks the spiking neurons on hand-made inputs: leak, threshold, reset, the
-stand-in gradient of a spike, that a learnable decay gets a gradient, and
-that run() gives what step() in a loop gives, gradients included.
+stand-in gradient of a spike (every surrogate shape), that a learnable decay
+gets a gradient, and that run() gives what step() in a loop gives, gradients
+included, for every surrogate shape.
 
   .venv/bin/python tests/test_snn_neurons.py
 """
@@ -11,7 +12,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from denoiser.snn.neurons import LIF, Leaky, spike  # noqa: E402
+from denoiser.snn.neurons import LIF, SURROGATES, Leaky, spike, surrogate_grad  # noqa: E402
 
 
 def run(neuron, currents):
@@ -44,6 +45,26 @@ def main():
     checks["surrogate gradient"] = (abs(x.grad[1].item() - 1) < 1e-6
                                     and 0 < x.grad[0].item() < 0.01 and x.grad[0] == x.grad[2])
 
+    # every surrogate shape: 1 at the threshold, the same on both sides, and smaller the further away;
+    # triangle is zero beyond 1 / slope
+    x = torch.arange(-100, 101, dtype=torch.float64) / 100  # x[100] = 0 exactly: the threshold
+    for shape in SURROGATES:
+        g = surrogate_grad(x, 5.0, shape)
+        right = g[100:]
+        checks[f"{shape}: largest at the threshold"] = g[100].item() == 1 and int(g.argmax()) == 100
+        checks[f"{shape}: symmetric, falling off"] = (torch.equal(g, g.flip(0)) and (g >= 0).all().item()
+                                                      and (right[1:] <= right[:-1]).all().item())
+        xs = torch.tensor([-1.0, 0.0, 0.5], requires_grad=True)
+        spike(xs, 5.0, shape).sum().backward()
+        checks[f"{shape}: spike() backward = surrogate_grad()"] = torch.equal(
+            xs.grad, surrogate_grad(xs.detach(), 5.0, shape))
+    checks["triangle: zero beyond 1 / slope"] = surrogate_grad(torch.tensor([0.25]), 5.0, "triangle").item() == 0
+    try:
+        LIF(4, 0.9, surrogate="sigmoid")
+        checks["unknown surrogate refused"] = False
+    except SystemExit:
+        checks["unknown surrogate refused"] = True
+
     # the decay is trained through time
     lif = LIF(4, 0.9)
     v, total = torch.zeros(4), 0
@@ -59,9 +80,12 @@ def main():
     devices = [("cpu", torch.float64)] + ([("cuda", torch.float32)] if torch.cuda.is_available() else [])
     for device, dtype in devices:
         torch.manual_seed(0)
-        for name, neuron, feedback in (("leaky", Leaky(16, 0.7), None), ("LIF", LIF(16, 0.8, slope=5.0), None),
-                                       ("recurrent LIF", LIF(16, 0.8, slope=5.0),
-                                        torch.nn.Linear(16, 16, bias=False))):
+        cases = [("leaky", Leaky(16, 0.7), None)]
+        for shape in SURROGATES:
+            cases += [(f"LIF {shape}", LIF(16, 0.8, slope=5.0, surrogate=shape), None),
+                      (f"recurrent LIF {shape}", LIF(16, 0.8, slope=5.0, surrogate=shape),
+                       torch.nn.Linear(16, 16, bias=False))]
+        for name, neuron, feedback in cases:
             neuron = neuron.to(device, dtype)
             currents = torch.randn(3, 40, 16, dtype=dtype).to(device)
             weights = torch.randn(3, 40, 16, dtype=dtype).to(device)
