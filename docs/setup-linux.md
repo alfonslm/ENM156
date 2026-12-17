@@ -16,6 +16,7 @@ packages with your package manager.
 4. [Get the dataset](#4-get-the-dataset)
 5. [Create your local config](#5-create-your-local-config)
 6. [Check that everything works](#6-check-that-everything-works)
+7. [Live demo (optional)](#7-live-demo-optional)
 Also: [Troubleshooting](#troubleshooting) · [Next steps](#next-steps)
  
 ## 1. Install prerequisites
@@ -165,6 +166,30 @@ Check that PyTorch can run on your GPU (optional):
 It should print `tensor([2.], device='cuda:0')`. If the check fails, see
 [Troubleshooting](#troubleshooting). Without a GPU, training runs on the CPU, which works but is
 much slower.
+
+## 7. Live demo (optional)
+
+`src/live_demo.py` lets you listen to a trained model, live from the microphone or on a
+recording: see [README → Listening to a model](../README.md#listening-to-a-model). Denoising a
+recording to a file (`--input` with `--output`) needs nothing more. For the microphone and the
+speakers, install PortAudio and the `sounddevice` package:
+
+```bash
+sudo apt install -y libportaudio2
+```
+```bash
+.venv/bin/pip install sounddevice
+```
+
+The microphone for other programs (the `m` and `s` keys) also needs PipeWire, which most current
+Linux desktops run, and its command-line tools:
+
+```bash
+sudo apt install -y pipewire-bin
+```
+
+> **On Windows?** The live demo isn't supported on Windows at the moment, also not in WSL.
+> Denoising a recording to a file with `--input` and `--output` works there.
  
 ## Troubleshooting
  
@@ -178,6 +203,10 @@ much slower.
 | `... is not compatible with the current PyTorch installation` or `no kernel image is available for execution on the device` | The PyTorch build doesn't support your GPU. Delete the environment with `rm -rf .venv` and do [step 3](#3-create-the-environment-and-install-dependencies) again with the build for your card. |
 | Out of memory while loading data or training | In `config.local.toml`: for GPU memory, lower `pesq.batch_size` or `pesq.crop_seconds`; for RAM (only with `data.audio_cache = ""`), set `train.train_every = 2`, lower `train.max_train`, or turn the cache back on |
 | `No train-*.parquet files in ...` | `data.voicebank_dir` points at the wrong folder. See steps 4 and 5. |
+| `live_demo.py`: `The microphone and the speakers need the sounddevice package` | Install it, see step 7. |
+| `live_demo.py`: `The sounddevice package couldn't start the sound system` | Install PortAudio (`sudo apt install libportaudio2`) and check that a sound server (PipeWire or PulseAudio) is running. |
+| `live_demo.py`: the sound crackles | Run it with `--latency high`. If it still does, the model is too slow for your computer: run it on a recording, which prints how much of real time it needs. |
+| `live_demo.py`: `m` says `it needs PipeWire's tools` | `sudo apt install pipewire-bin`. Without PipeWire, use a virtual cable instead, see the README. |
 | `Hash Sum mismatch` during `apt install` or `apt update` | The download is being corrupted on the way, which is common on WSL. Switch to HTTPS with the command below the table, then run `sudo apt clean`, `sudo apt update`, and install again. |
 
 Switching `apt` to HTTPS:

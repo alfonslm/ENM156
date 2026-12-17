@@ -134,3 +134,7 @@ This generally improves performance and is the recommended workflow.
 You now have a Linux shell, a place for the code, and (optionally) GPU access. Continue with
 **[Linux setup](setup-linux.md)**.
 Everything there is typed into the WSL shell.
+
+The live demo (`src/live_demo.py` with a microphone and speakers) isn't supported on Windows at
+the moment, so skip step 7 of the Linux guide. Denoising a recording to a file with `--input` and
+`--output` works.
