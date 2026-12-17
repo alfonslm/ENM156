@@ -181,6 +181,32 @@ def make_optimizer(model: torch.nn.Module, train: dict[str, Any]) -> torch.optim
     return optimizers[train["optimizer"]](groups, lr=train["lr"])
 
 
+def clip_gradients(model: torch.nn.Module, max_norm: float) -> torch.Tensor:
+    """Total norm of the gradients (2-norm over all of them) before any clipping, as a 0-dim
+    tensor on the gradients' device, so reading it doesn't wait for the GPU at every step.
+    max_norm > 0 scales them down to that norm when they're larger; 0 only measures, so the
+    gradients and the run stay exactly as without it. A non-finite norm can't be clipped
+    (max_norm / inf = 0, and inf * 0 = nan): the caller skips that step instead."""
+    if max_norm > 0:
+        return torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
+    grads = [p.grad for p in model.parameters() if p.grad is not None]
+    if not grads:
+        return torch.zeros(())
+    return torch.linalg.vector_norm(torch.stack([torch.linalg.vector_norm(g) for g in grads]))
+
+
+def describe_grad_norms(norms: list[torch.Tensor], max_norm: float) -> str:
+    """'grad_norm=1.23' for an epoch's norms, plus the share of clipped batches when clipping
+    is on. The norms are read back here, once per epoch."""
+    if not norms:
+        return ""
+    values = torch.stack([n.detach().float().cpu() for n in norms])
+    text = f"  grad_norm={values.mean().item():.3g}"
+    if max_norm > 0:
+        text += f" (clipped {(values > max_norm).float().mean().item():.0%})"
+    return text
+
+
 class LrSchedule:
     """The lr of each training step (batch), from the [train] settings:
     first warmup_steps rising linearly to lr, then

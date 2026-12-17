@@ -25,7 +25,8 @@ from denoiser.config import (UNCHECKED, add_config_args, describe_device, get_de
                              log_output, print_config, resolve_path, save_run_config)
 from denoiser.data import (load_crops, load_pairs, random_crops, sample_ladder, split_files,
                            swap_in_clean)
-from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model, make_optimizer
+from denoiser.model import (CheckpointSaver, LrSchedule, clip_gradients, describe_grad_norms, describe_model,
+                            initial_model, make_optimizer)
 from denoiser.features import analysis
 from denoiser.pesq_loss import make_pesq_loss
 from denoiser.pipeline import enhance, filterbank, loss_fn, run_model, save_samples, target_frames
@@ -153,7 +154,7 @@ def main():
     schedule, n_steps = LrSchedule(tr, len(batches)), 0
     for epoch in range(1, tr["epochs"] + 1):
         model.train()
-        total_loss, term_sums, skipped = 0.0, {}, 0
+        total_loss, term_sums, skipped, grad_norms = 0.0, {}, 0, []
         random.shuffle(train)
         for i in batches:
             noisy, clean = random_crops(train[i:i + size], crop, device)
@@ -166,6 +167,11 @@ def main():
                 skipped += 1
                 continue
             loss.backward()
+            norm = clip_gradients(model, tr["grad_clip"])
+            if tr["grad_clip"] > 0 and not torch.isfinite(norm):  # clipping can't fix it: inf * 0 = nan
+                skipped += 1
+                continue
+            grad_norms.append(norm)
             opt.step()
             total_loss += loss.item()
             for name, value in terms.items():
@@ -177,7 +183,7 @@ def main():
         model.eval()
         val_pesq = mean_mos(criterion.pesq, val, cfg, device, step, model)
         print(f"epoch {epoch:3d}  train_loss={train_loss:.4f} ({terms_text})  val_PESQ={val_pesq:.3f}  "
-              f"lr={lr:.1e}"
+              f"lr={lr:.1e}" + describe_grad_norms(grad_norms, tr["grad_clip"])
               + (f"  (skipped {skipped} non-finite batches)" if skipped else ""))
         saver.epoch_done(model, cfg, epoch, val_pesq)
 

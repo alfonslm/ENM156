@@ -181,6 +181,7 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "lr_end": Setting(float, minimum=0),
         "batch_size": Setting(int, minimum=1),
         "crop_frames": Setting(int, minimum=1),
+        "grad_clip": Setting(float, minimum=0),
         "max_train": Setting(int, minimum=0),
         "max_val": Setting(int, minimum=0),
         "train_every": Setting(int, minimum=1),
