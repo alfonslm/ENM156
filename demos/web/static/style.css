@@ -1,0 +1,58 @@
+body {
+  font-family: system-ui, sans-serif;
+  max-width: 50rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+  line-height: 1.4;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.error {
+  color: #b00020;
+}
+
+#mic-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.meter {
+  width: 15rem;
+  height: 0.8rem;
+  background: #ddd;
+  border-radius: 0.2rem;
+  overflow: hidden;
+}
+
+#meter-bar {
+  height: 100%;
+  width: 0;
+  background: #2e7d32;
+}
+
+#meter-bar.clip {
+  background: #b00020;
+}
+
+#meter-db {
+  font-variant-numeric: tabular-nums;
+  min-width: 5rem;
+}
+
+#processing {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+#output {
+  margin-top: 1rem;
+}
+
+#output label {
+  display: block;
+}

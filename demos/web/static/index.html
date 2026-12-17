@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SNN denoiser demo</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <h1>SNN denoiser demo</h1>
+
+  <section id="setup">
+    <h2>Microphone</h2>
+    <p id="mic-error" class="error" hidden></p>
+    <button id="mic-allow" type="button">Allow microphone</button>
+
+    <div id="mic-controls" hidden>
+      <label>Microphone
+        <select id="mic-select"></select>
+      </label>
+      <div class="meter" role="meter" aria-label="Microphone level">
+        <div id="meter-bar"></div>
+      </div>
+      <span id="meter-db">-∞ dB</span>
+      <p id="processing"></p>
+    </div>
+
+    <fieldset id="output">
+      <legend>You listen with</legend>
+      <label><input type="radio" name="output" value="headphones"> Headphones: hear the demo live while recording</label>
+      <label><input type="radio" name="output" value="speakers" checked> Speakers: hear it after recording, so the microphone doesn't pick it up</label>
+    </fieldset>
+  </section>
+</body>
+</html>
