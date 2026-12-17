@@ -237,6 +237,7 @@ Or one at a time:
 ```bash
 .venv/bin/python tests/test_stream.py         # live output == offline output
 .venv/bin/python tests/test_live_demo.py      # live_demo.py on recordings and a made-up microphone, no sound card
+.venv/bin/python tests/test_demo_noise.py     # the web demo's noise: seeded sources, their levels and peaks, settings by link
 .venv/bin/python tests/test_crops.py          # training crops == whole clips
 .venv/bin/python tests/test_filterbank.py     # learned filterbank framing
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
