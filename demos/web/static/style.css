@@ -1,9 +1,77 @@
+/* Every colour of the page and its charts. Colour is only for data: the
+   meter, models A and B, and errors. Charts read these with getComputedStyle. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --fg: #191919;
+  --muted: #666666;
+  --line: #cccccc;
+  --grid: #c8c8c8;
+  --meter: #2e7d32;
+  --clip: #b00020;
+  --error: #b00020;
+  --model-a: #257de0;
+  --model-b: #e8641f; /* 3.3:1 on white, the least a chart's marks need */
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23191919'/%3E%3C/svg%3E");
+}
+
+/* Dark mode. data-theme is set before the page draws, by the script at the top of
+   index.html: the saved choice, or else the system's setting. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #191919;
+  --fg: #efefef;
+  --muted: #9c9c9c;
+  --line: #4d4d4d;
+  --grid: #555555;
+  --meter: #43a047;
+  --clip: #ef5350;
+  --error: #ff6b6b;
+  --model-a: #338ced;
+  --model-b: #e76624;
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23efefef'/%3E%3C/svg%3E");
+}
+
+* {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+::selection {
+  background: var(--fg);
+  color: var(--bg);
+}
+
 body {
   font-family: system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   max-width: 50rem;
   margin: 2rem auto;
   padding: 0 1rem;
   line-height: 1.4;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin-top: 2rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--fg);
+}
+
+h3 {
+  font-size: 1rem;
 }
 
 [hidden] {
@@ -11,7 +79,130 @@ body {
 }
 
 .error {
-  color: #b00020;
+  color: var(--error);
+}
+
+/* Controls: one flat look, a 1 px border, filled with the text colour when on. */
+button,
+select,
+input {
+  font: inherit;
+  color: var(--fg);
+}
+
+button {
+  background: var(--bg);
+  border: 1px solid var(--fg);
+  padding: 0.25rem 0.8rem;
+  cursor: pointer;
+}
+
+button:active {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+button:disabled {
+  color: var(--muted);
+  border-color: var(--line);
+  background: var(--bg);
+  cursor: default;
+}
+
+select {
+  appearance: none;
+  border: 1px solid var(--fg);
+  padding: 0.2rem 1.6rem 0.2rem 0.4rem;
+  background: var(--bg) var(--arrow) no-repeat right 0.5rem center;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin: 0 0.3rem 0 0;
+  vertical-align: -0.1rem;
+  border: 1px solid var(--fg);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked {
+  background: var(--fg);
+}
+
+/* A radio shows a smaller square inside, so it doesn't read as a checkbox. */
+input[type="radio"] {
+  padding: 2px;
+  background-clip: content-box;
+}
+
+input[type="radio"]:checked {
+  background-color: var(--fg);
+}
+
+input[type="checkbox"]:disabled {
+  border-color: var(--muted);
+  cursor: default;
+}
+
+label:has(input:disabled) {
+  color: var(--muted);
+}
+
+input[type="range"] {
+  appearance: none;
+  background: transparent;
+  height: 1rem;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 0.3rem;
+  border-radius: 0; /* "*" doesn't reach pseudo-elements */
+  border: 1px solid var(--fg);
+  background: var(--bg);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 0.6rem;
+  height: 1rem;
+  margin-top: -0.35rem;
+  background: var(--fg);
+  border: none;
+  border-radius: 0;
+}
+
+input[type="range"]::-moz-range-track {
+  height: 0.3rem;
+  border-radius: 0;
+  border: 1px solid var(--fg);
+  background: var(--bg);
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 0.3rem;
+  border-radius: 0;
+  background: var(--fg);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 0.6rem;
+  height: 1rem;
+  background: var(--fg);
+  border: none;
+  border-radius: 0; /* Firefox's own is 0.5em */
+}
+
+:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+fieldset {
+  border: 1px solid var(--line);
 }
 
 #mic-controls {
@@ -24,23 +215,21 @@ body {
 .meter {
   width: 15rem;
   height: 0.8rem;
-  background: #ddd;
-  border-radius: 0.2rem;
+  border: 1px solid var(--line);
   overflow: hidden;
 }
 
 #meter-bar {
   height: 100%;
   width: 0;
-  background: #2e7d32;
+  background: var(--meter);
 }
 
 #meter-bar.clip {
-  background: #b00020;
+  background: var(--clip);
 }
 
 #meter-db {
-  font-variant-numeric: tabular-nums;
   min-width: 5rem;
 }
 
@@ -67,13 +256,9 @@ body {
 
 #sliders label {
   display: grid;
-  grid-template-columns: 4rem 15rem 7rem;
+  grid-template-columns: 4rem minmax(0, 15rem) 7rem; /* the slider shrinks on a narrow screen */
   align-items: center;
   gap: 1rem;
-}
-
-#sliders output {
-  font-variant-numeric: tabular-nums;
 }
 
 #models {
@@ -91,12 +276,12 @@ figure {
 canvas {
   display: block;
   max-width: 100%;
-  border: 1px solid #ccc;
+  border: 1px solid var(--line);
 }
 
 .estimate {
   font-size: 0.85rem;
-  color: #666;
+  color: var(--muted);
 }
 
 .key {
@@ -104,7 +289,6 @@ canvas {
   width: 0.8rem;
   height: 0.8rem;
   margin-right: 0.4rem;
-  border-radius: 0.2rem;
 }
 
 #parts th {
@@ -122,5 +306,12 @@ canvas {
   display: inline-block;
   height: 0.6rem;
   margin-right: 0.4rem;
-  border-radius: 0 0.2rem 0.2rem 0;
+}
+
+.model-a {
+  background: var(--model-a);
+}
+
+.model-b {
+  background: var(--model-b);
 }

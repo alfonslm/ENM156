@@ -4,11 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SNN denoiser demo</title>
+  <script>
+    // The theme before the page draws, so it doesn't flash the other one: the saved
+    // choice, or else the system's setting (theme.js keeps it up to date).
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "";
+    } catch {} // site data blocked: the system's setting
+    if (!document.documentElement.dataset.theme) {
+      document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  </script>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="main.js"></script>
 </head>
 <body>
-  <h1>SNN denoiser demo</h1>
+  <header>
+    <h1>SNN denoiser demo</h1>
+    <button id="theme-switch" type="button">Light or dark</button>
+  </header>
 
   <section id="setup">
     <h2>Microphone</h2>
@@ -89,8 +102,8 @@
     <h3>Energy</h3>
     <p class="estimate">An estimate: operation counts times the energy per operation set in <code>[energy]</code> in config.toml (by default 45 nm figures, Horowitz 2014), for hardware built for each model. Not a measurement of this computer.</p>
     <figure>
-      <p><span class="key" style="background:#257de0"></span>Model A: <span id="energy-a"></span></p>
-      <p><span class="key" style="background:#f47230"></span>Model B: <span id="energy-b"></span></p>
+      <p><span class="key model-a"></span>Model A: <span id="energy-a"></span></p>
+      <p><span class="key model-b"></span>Model B: <span id="energy-b"></span></p>
       <p id="energy-ratio"></p>
     </figure>
     <figure>

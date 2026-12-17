@@ -2,7 +2,7 @@
 // column per frame, layers stacked), and spikes per second. A pixel holds
 // several neurons, so it is shaded by the share of them that spiked.
 
-export const COLOURS = { a: "#257de0", b: "#f47230" }; // models A and B, in every chart
+import { colour, theme } from "./theme.js";
 
 class Raster {
   constructor(slot, session) {
@@ -15,8 +15,8 @@ class Raster {
   }
 
   reset() {
-    this.context.fillStyle = "#fff";
-    this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.columns = []; // per frame, [pixel row, share that spiked] of the rows with spikes
+    this.draw();
     this.recent = []; // [spikes, seconds] of the frames in the last second
     this.total = 0;
     this.show();
@@ -40,26 +40,36 @@ class Raster {
       this.total += count;
       this.recent.push([count, frameSeconds]);
       if (!spiked) continue;
-      this.context.drawImage(this.canvas, -1, 0);
-      this.context.fillStyle = "#fff";
-      this.context.fillRect(width - 1, 0, 1, height);
-      this.context.fillStyle = COLOURS[this.slot];
       counts.fill(0);
       let offset = 0;
       spiked.forEach((layer, l) => {
         for (const i of layer) counts[Math.min(height - 1, Math.floor(((offset + i) / neurons) * height))]++;
         offset += hidden[l];
       });
-      counts.forEach((n, y) => {
-        if (!n) return;
-        this.context.globalAlpha = Math.min(1, n / perPixel);
-        this.context.fillRect(width - 1, y, 1, 1);
-      });
-      this.context.globalAlpha = 1;
+      const shades = []; // [pixel row, share of its neurons that spiked]
+      counts.forEach((n, y) => n && shades.push([y, Math.min(1, n / perPixel)]));
+      this.columns.push(shades);
+      if (this.columns.length > width) this.columns.shift();
     }
     let seconds = this.recent.reduce((sum, [, s]) => sum + s, 0);
     while (seconds > 1) seconds -= this.recent.shift()[1];
+    this.draw();
     this.show();
+  }
+
+  draw() {
+    const { width, height } = this.canvas;
+    this.context.fillStyle = colour("bg");
+    this.context.fillRect(0, 0, width, height);
+    this.context.fillStyle = colour(`model-${this.slot}`);
+    const left = width - this.columns.length;
+    this.columns.forEach((shades, c) =>
+      shades.forEach(([y, share]) => {
+        this.context.globalAlpha = share;
+        this.context.fillRect(left + c, y, 1, 1);
+      }),
+    );
+    this.context.globalAlpha = 1;
   }
 
   show() {
@@ -75,4 +85,5 @@ export function setupSpikes(session, onReset) {
   const rasters = ["a", "b"].map((slot) => new Raster(slot, session));
   session.addEventListener("stats", ({ data }) => rasters.forEach((r) => r.add(data.models[r.slot])));
   onReset(() => rasters.forEach((r) => r.reset()));
+  theme.addEventListener("change", () => rasters.forEach((r) => r.draw()));
 }

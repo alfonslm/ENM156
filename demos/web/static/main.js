@@ -3,6 +3,7 @@ import { setupListening } from "./listen.js";
 import { setupMixer } from "./mixer.js";
 import { setupModels } from "./models.js";
 import { setupCharts } from "./charts.js";
+import { setupThemeSwitch } from "./theme.js";
 import { mic, unsupportedReason, openMic, listMics, processingSettings, setOutput } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -136,6 +137,8 @@ function startMeter() {
   }
   draw();
 }
+
+setupThemeSwitch();
 
 for (const radio of document.querySelectorAll('input[name="output"]')) {
   radio.checked = radio.value === mic.output;

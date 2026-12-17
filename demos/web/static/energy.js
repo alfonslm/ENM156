@@ -2,7 +2,7 @@
 // and what the energy goes to. Every number is the session's, added up.
 
 import { take } from "./listen.js";
-import { COLOURS } from "./spikes.js";
+import { colour, theme } from "./theme.js";
 
 const SLOTS = ["a", "b"];
 const PARTS = {
@@ -83,7 +83,7 @@ function showParts() {
           row.append(cell);
           continue;
         }
-        cell.innerHTML = `<span class="bar" style="width:${share * 6}rem;background:${COLOURS[slot]}"></span>`;
+        cell.innerHTML = `<span class="bar model-${slot}" style="width:${share * 6}rem"></span>`;
         cell.append(`${round((parts[part] ?? 0) * 1e-6)} µJ, ${Math.round(share * 100)} %`);
         row.append(cell);
       }
@@ -97,7 +97,7 @@ function drawPower() {
   const canvas = $("power-chart");
   const g = canvas.getContext("2d");
   const { width, height } = canvas;
-  const [left, right, top, bottom] = [56, 24, 8, 20];
+  const [left, right, top, bottom] = [72, 24, 8, 20];
   g.clearRect(0, 0, width, height);
   const highest = Math.max(1, ...points.flatMap(([, a, b]) => [a, b])) * 1.1;
   const end = Math.max(CHART_SECONDS, models.a.seconds);
@@ -105,14 +105,14 @@ function drawPower() {
   const y = (uw) => top + (1 - uw / highest) * (height - top - bottom);
 
   g.font = "12px system-ui, sans-serif";
-  g.fillStyle = "#666";
-  g.strokeStyle = "#e5e5e5";
+  g.fillStyle = colour("muted");
+  g.strokeStyle = colour("grid");
   g.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
     const uw = (highest / 3) * i;
     g.beginPath();
-    g.moveTo(left, y(uw));
-    g.lineTo(width - right, y(uw));
+    g.moveTo(left, Math.round(y(uw)) + 0.5); // on a pixel centre, so the line is 1 px and crisp
+    g.lineTo(width - right, Math.round(y(uw)) + 0.5);
     g.stroke();
     g.fillText(`${round(uw)} µW`, 4, y(uw) + 4);
   }
@@ -120,7 +120,7 @@ function drawPower() {
 
   SLOTS.forEach((slot, s) => {
     if (!points.length) return;
-    g.strokeStyle = COLOURS[slot];
+    g.strokeStyle = colour(`model-${slot}`);
     g.lineWidth = 2;
     g.beginPath();
     points.forEach(([t, ...uw], i) => (i ? g.lineTo(x(t), y(uw[s])) : g.moveTo(x(t), y(uw[s]))));
@@ -129,7 +129,7 @@ function drawPower() {
     const label = slot.toUpperCase();
     // Cleared behind, so the page background shows and no grid line crosses the label.
     g.clearRect(x(t) + 2, y(uw[s]) - 8, g.measureText(label).width + 4, 15);
-    g.fillStyle = "#191919";
+    g.fillStyle = colour("fg");
     g.fillText(label, x(t) + 4, y(uw[s]) + 4);
   });
 }
@@ -138,5 +138,6 @@ export function setupEnergy(session, onReset) {
   reset();
   session.addEventListener("stats", ({ data }) => add(data));
   onReset(reset);
+  theme.addEventListener("change", show);
   return show; // to call when the take ends
 }
