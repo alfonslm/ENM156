@@ -8,6 +8,10 @@ Checks demos/web/session.py on small untrained models, without a sound card or a
   - with models at 16 and 8 kHz on a 44.1 kHz page, a model that passes its input
     through comes out lined up with the noisy sound
   - the pJ per frame add up to CostMeter.cost() over the same frames, and the stats are JSON
+  - each frame's energy parts add up to its pJ, for an SNN and a conventional model; with
+    memory_bit set too
+  - the neurons that spiked in each frame agree with its spike counts, with 1 and 2 time
+    steps per frame; a conventional model has none
   - without noise there is no voice, noise or SNR; a new noise mix keeps everything lined up
   - a checkpoint that can't run live is refused with the reason; one that can't be loaded
     (a setting of the wrong type, weights that don't fit) with a ValueError, not SystemExit
@@ -317,12 +321,71 @@ def check_clipped(tmp: Path) -> None:
     check(worst < 1e-4, f"the model hears the clipped sound (largest difference {worst:.1e})")
 
 
+def check_energy_parts(tmp: Path) -> None:
+    rng = np.random.default_rng(4)
+    mic = 0.3 * rng.standard_normal(4000)
+    for kind in ("snn", "mlp"):
+        path, _, _ = saved(tmp, kind)
+        stats = [o["stats"]["models"][0] for o in run(session.Session([path], 16000, None), mic)]
+        frames = [(pj, parts) for st in stats for pj, parts in zip(st["pj"], st["parts"], strict=True)]
+        check(len(frames) > 0 and all(set(parts) == {"first_layer", "spikes", "neuron_updates", "stft"}
+                                      and abs(sum(parts.values()) - pj) < 1e-9 * pj for pj, parts in frames),
+              f"{kind}: every frame's energy parts add up to its pJ")
+        last = frames[-1][1]
+        if kind == "snn":
+            check(all(v > 0 for v in last.values()), f"snn: every part costs something: {last}")
+        else:
+            check(last["first_layer"] > 0 and last["spikes"] == last["neuron_updates"] == 0 and last["stft"] > 0,
+                  f"mlp: its MACs go to first_layer, and it has no spikes or neuron updates: {last}")
+
+    model, cfg = small_model("snn")
+    cfg["energy"] = {**cfg.get("energy", {}), "memory_bit": 0.5}
+    denoiser, meter = StreamingDenoiser(model, cfg, CPU), CostMeter(model)
+    denoiser.process(torch.zeros(cfg["stft"]["hop"]))
+    meter.add()
+    cost = meter.cost(cfg)
+    parts = session.energy_parts(cost, cfg)
+    check(abs(sum(parts.values()) - cost["pj"]) < 1e-9 * cost["pj"], "with memory_bit set, the parts still add up")
+
+
+def check_spiked(tmp: Path) -> None:
+    mic = 0.5 * np.random.default_rng(5).standard_normal(4000)
+    for steps in (1, 2):
+        cfg = merge(copy.deepcopy(load_config()), copy.deepcopy(SMALL["snn"]))
+        cfg["snn"]["steps_per_frame"], cfg["data"]["sample_rate"] = steps, 16000
+        torch.manual_seed(0)
+        model = make_model(cfg).eval()
+        with torch.no_grad():
+            model.inputs[0].weight.mul_(20)  # an untrained first layer hardly spikes
+        path = tmp / f"spiking-{steps}.pt"
+        save_checkpoint(model, cfg, path)
+        stats = [o["stats"]["models"][0] for o in run(session.Session([path], 16000, None), mic)]
+        frames = [(counts, spiked) for st in stats for counts, spiked in zip(st["spikes"], st["spiked"], strict=True)]
+        hidden = cfg["snn"]["hidden"]
+        shaped = all(len(spiked) == len(hidden) and all(sorted(set(layer)) == layer and all(0 <= j < h for j in layer)
+                                                        for layer, h in zip(spiked, hidden)) for _, spiked in frames)
+        # a neuron spikes at most once per time step
+        agree = all(len(layer) <= count <= steps * len(layer)
+                    for counts, spiked in frames for count, layer in zip(counts, spiked))
+        exact = steps > 1 or all(len(layer) == count
+                                 for counts, spiked in frames for count, layer in zip(counts, spiked))
+        check(len(frames) > 0 and shaped and agree and exact,
+              f"{steps} step(s) per frame: each frame lists the neurons of each layer that spiked, "
+              f"as many as its spike counts allow")
+        check(sum(len(layer) for _, spiked in frames for layer in spiked) > 0, f"{steps} step(s): some neurons spiked")
+    path, _, _ = saved(tmp, "mlp")
+    stats = run(session.Session([path], 16000, None), mic[:1000])
+    check(all(o["stats"]["models"][0]["spiked"] is None for o in stats), "a conventional model has no spiked")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         check_resampler()
         check_lined_up(Path(tmp))
         check_lined_up_resampled(Path(tmp))
         check_energy(Path(tmp))
+        check_energy_parts(Path(tmp))
+        check_spiked(Path(tmp))
         check_new_noise(Path(tmp))
         check_refused(Path(tmp))
         check_unloadable(Path(tmp))
