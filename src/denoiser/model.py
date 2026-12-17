@@ -85,7 +85,9 @@ def save_checkpoint(model, cfg, path, **info):
     CheckpointSaver.finish) is replaced, not changed."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    torch.save({"config": {s: cfg[s] for s in MODEL_SECTIONS},
+    stored = {s: cfg[s] for s in MODEL_SECTIONS}
+    stored["data"] = {"sample_rate": cfg["data"]["sample_rate"]}  # the rate it was trained at
+    torch.save({"config": stored,
                 "state_dict": model.state_dict(), "info": info}, tmp)
     os.replace(tmp, path)
 
@@ -212,12 +214,16 @@ class LrSchedule:
 
 
 def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
-                    checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
+                    checked: bool = True, adopt_rate: bool = False) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
     stft/model settings of cfg; returns (model, cfg used). Stops if a stored
     setting has a value SETTINGS doesn't allow. With checked=False
     (--unchecked-settings) a number outside its limits only gives a warning,
-    to load a checkpoint saved before that limit; a wrong type or choice stops."""
+    to load a checkpoint saved before that limit; a wrong type or choice stops.
+    Stops if the checkpoint was trained at another sample rate than cfg's, since
+    the caller reads its audio at cfg's rate; with adopt_rate=True cfg takes the
+    checkpoint's rate instead (for a caller that reads its audio after loading).
+    Older checkpoints don't store the rate and keep cfg's."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
@@ -247,6 +253,14 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
         if out_of_range:
             print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(out_of_range),
                   file=sys.stderr)
+        trained_at = stored.pop("data", {}).get("sample_rate", cfg["data"]["sample_rate"])
+        if trained_at != cfg["data"]["sample_rate"]:
+            if not adopt_rate:
+                raise SystemExit(f"{path} was trained at {trained_at} Hz, configured {cfg['data']['sample_rate']} Hz: "
+                                 f"pass --set data.sample_rate={trained_at}")
+            print(f"{path} was trained at {trained_at} Hz: using that rate, not the configured "
+                  f"{cfg['data']['sample_rate']} Hz")
+            cfg["data"]["sample_rate"] = trained_at
         merge(cfg, stored)
         state = checkpoint["state_dict"]
     else:
@@ -261,7 +275,7 @@ def initial_model(cfg: dict[str, Any], device: torch.device, path: str,
     """The model a training run starts from: a fresh one if path is "", else
     that checkpoint, whose stft/model settings then replace cfg's (the
     features have to match the ones it was trained on). Returns (model, cfg).
-    `checked` as in load_checkpoint."""
+    `checked` as in load_checkpoint; stops if it was trained at another sample rate."""
     if not path:
         return make_model(cfg).to(device), cfg
     print(f"Starting from {path} (its stft/model settings replace the configured ones)")

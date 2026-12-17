@@ -29,5 +29,8 @@ torch-stoi>=0.2     # only needed for the optional STOI loss term
 # --- Optional: plot_runs.py ---
 matplotlib>=3.8
 
+# --- Optional: live_demo.py with the microphone and the speakers (not needed for --input with --output) ---
+# sounddevice>=0.4    # on Linux also: sudo apt install libportaudio2
+
 # --- Issue checks: .github/scripts/check_issues.py ---
 pyyaml>=6.0

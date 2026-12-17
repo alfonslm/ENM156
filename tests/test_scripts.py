@@ -7,6 +7,7 @@ script end to end on it with tiny settings, on the CPU:
     train_filterbank.py
   - evaluate.py on a model and on saved samples, make_samples.py, prune.py,
     compare_oracles.py
+  - live_demo.py on a recording, written to a file (no sound card)
 This only checks that the scripts run and write what they should, not that
 anything trains well. config.local.toml is still read, so every setting that
 matters here is set with --set.
@@ -201,6 +202,12 @@ def main() -> None:
             run("make_samples.py", [str(SRC / "make_samples.py"), *common, "--set", "train.num_samples=2",
                                     str(mlp / "model.pt")], tmp)
         if (snn / "model.pt").is_file():
+            noisy_wav = tmp / "noisy.wav"
+            sf.write(noisy_wav, speech(1.0, SR, np.random.default_rng(1)), SR)
+            if run("live_demo.py --input --output", [str(SRC / "live_demo.py"), *common, str(snn / "model.pt"),
+                                                     "--input", str(noisy_wav),
+                                                     "--output", str(tmp / "denoised.wav")], tmp):
+                check(sf.info(tmp / "denoised.wav").frames == SR, "live_demo.py writes the denoised recording")
             if run("prune.py", [str(SRC / "prune.py"), *common, str(snn / "model.pt"),
                                 str(runs / "pruned.pt"), "--keep", "0.5"], tmp):
                 check((runs / "pruned.pt").is_file(), "prune.py writes the pruned checkpoint")

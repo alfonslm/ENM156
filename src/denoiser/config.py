@@ -257,7 +257,7 @@ def find_root() -> Path:
 ROOT = find_root()
 GLOBAL_CONFIG = ROOT / "config.toml"
 LOCAL_CONFIG = ROOT / "config.local.toml"
-MODEL_SECTIONS = ("stft", "model", "tcn", "snn")  # what a checkpoint stores: needed to rebuild the model
+MODEL_SECTIONS = ("stft", "model", "tcn", "snn")  # what a checkpoint stores to rebuild the model (plus data.sample_rate)
 
 
 def merge(base: dict[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
