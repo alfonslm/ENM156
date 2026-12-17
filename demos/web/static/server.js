@@ -3,13 +3,16 @@
 //
 // Without the server (any other web server, or ?stand-in in the address) a
 // stand-in runs in the page instead: every stream is the microphone block as
-// it came in, and the noise preview is white noise at the mix's level.
+// it came in, the noise preview is white noise at the mix's level, and the
+// stats are made up (session.standIn says so).
 
 import { linkProblem, mixDbfs, parseLink } from "./mixlink.js";
 
 export const STREAMS = ["voice", "noise", "noisy", "a", "b"];
 const SERVER_STREAMS = { voice: "voice", noise: "noise", noisy: "noisy", A: "a", B: "b" };
 const CONNECT_SECONDS = 3;
+const DEFAULT_RATE = 16000; // config.toml's data.sample_rate: load_checkpoint keeps it for a checkpoint that stores none
+const DEFAULT_HOP = 128; // config.toml's stft.hop, likewise
 const STALL_SECONDS = 10; // finish() gives up when nothing has come back for this long
 
 // A checkpoint the server offers, as the page shows it:
@@ -20,21 +23,73 @@ const STALL_SECONDS = 10; // finish() gives up when nothing has come back for th
 // scores, or null. live says why it can't run live, or is null.
 function pageModel({ name, config, test, live }) {
   const type = config.model?.type ?? "?";
+  const sampleRate = config.data?.sample_rate ?? null;
   const hidden =
     type === "snn" ? config.snn?.hidden
     : type === "tcn" ? (config.tcn?.dilations ?? []).map(() => config.tcn.channels)
     : config.model?.hidden;
-  return { name, type, hidden: hidden ?? [], sampleRate: config.data?.sample_rate ?? null, scores: test, live };
+  // No checkpoint in runs/ stores its rate: the server then runs it at config.toml's.
+  const frameSeconds = (config.stft?.hop ?? DEFAULT_HOP) / (sampleRate ?? DEFAULT_RATE);
+  return { name, type, hidden: hidden ?? [], sampleRate, frameSeconds, scores: test, live };
+}
+
+// The stats of a block, as the page uses them. #114's session computes every
+// number; the page only adds them up over time.
+//   { snr: 12.3,                     dB, or null without noise
+//     models: { a: ModelStats, b: ModelStats } }
+// ModelStats:
+//   { frameSeconds: 0.016,           how long one frame is
+//     realtime: 0.12,                the share of real time the block needed, or null
+//     frames: [{ pj: 2.1e6,          the frame's energy estimate (CostMeter.cost()'s pj)
+//                parts: { first_layer, spikes, neuron_updates, stft },  pJ that add up to pj, or null
+//                spikes: [12, 3],    spikes per layer, or null if not an SNN
+//                spiked: [[3, 17], [8]] }] }  per layer, the neurons that spiked, or null
+// From #114's stats: { snr, models: [{ frames, pj: [...], parts: [...], spikes: [[...]] | null,
+// spiked: [[[...]]] | null, load }] }, in the order of start(); parts and spiked are #132's.
+// models: the take's checkpoints, as { a, b }, for their frame length.
+function pageStats(stats, models) {
+  const model = (raw, info) => ({
+    frameSeconds: info?.frameSeconds ?? DEFAULT_HOP / DEFAULT_RATE,
+    realtime: raw.load,
+    frames: raw.pj.map((pj, i) => ({
+      pj,
+      parts: raw.parts?.[i] ?? null,
+      spikes: raw.spikes?.[i] ?? null,
+      spiked: raw.spiked?.[i] ?? null,
+    })),
+  });
+  return { snr: stats.snr, models: { a: model(stats.models[0], models.a), b: model(stats.models[1], models.b) } };
 }
 
 const STAND_IN_MODELS = [
-  { name: "stand-in/snn.pt", type: "snn", hidden: [256, 256], sampleRate: 16000, scores: null, live: null },
-  { name: "stand-in/mlp.pt", type: "mlp", hidden: [512, 512], sampleRate: 16000, scores: null, live: null },
+  { name: "stand-in/snn.pt", type: "snn", hidden: [256, 256], sampleRate: 16000, frameSeconds: 0.016, scores: null, live: null },
+  { name: "stand-in/mlp.pt", type: "mlp", hidden: [512, 512], sampleRate: 16000, frameSeconds: 0.016, scores: null, live: null },
 ];
 
-// What both kinds of session share. Events: "blocks" (one Float32Array per
-// stream, in STREAMS order) and "error" ({ to, message }: what failed, as in
-// #116's error message, and why).
+// Made-up stats in the page's shape, for the stand-in.
+function standInStats(block, sampleRate, model) {
+  const rms = Math.sqrt(block.reduce((sum, x) => sum + x * x, 0) / block.length);
+  const frames = Math.round(block.length / sampleRate / model.frameSeconds);
+  const snn = model.type === "snn";
+  return {
+    frameSeconds: model.frameSeconds,
+    realtime: 0.05 + 0.05 * Math.random(),
+    frames: Array.from({ length: frames }, () => {
+      const spiked = snn ? model.hidden.map((n) => [...Array(n).keys()].filter(() => Math.random() < 0.02 + rms)) : null;
+      const spikes = spiked?.map((layer) => layer.length) ?? null;
+      const parts = snn
+        ? // spikes: each spike's additions, plus the bias and skip additions of every step, so not 0 in silence
+          { first_layer: 2.0e6, spikes: spikes.reduce((a, b) => a + b, 0) * 900 + 4.6e4, neuron_updates: 1.6e5, stft: 2.3e4 }
+        : // a conventional model: all of its multiply-accumulates
+          { first_layer: 6.4e6, spikes: 0, neuron_updates: 0, stft: 2.3e4 };
+      return { pj: Object.values(parts).reduce((a, b) => a + b, 0), parts, spikes, spiked };
+    }),
+  };
+}
+
+// What both kinds of session share. Events: "stats" (as above), then "blocks"
+// (one Float32Array per stream, in STREAMS order), and "error" ({ to, message }:
+// what failed, as in #116's error message, and why).
 class BaseSession extends EventTarget {
   constructor(sampleRate) {
     super();
@@ -51,8 +106,20 @@ class BaseSession extends EventTarget {
     this.chosen = { a, b };
   }
 
-  receive(blocks) {
+  // The chosen checkpoints, as { a, b }.
+  chosenModels() {
+    const find = (name) => this.models.find((m) => m.name === name) ?? this.models[0];
+    return { a: find(this.chosen?.a), b: find(this.chosen?.b) };
+  }
+
+  // A take keeps the checkpoints it started with, even if the pickers change during it.
+  beginTake() {
+    this.takeModels = this.chosenModels();
+  }
+
+  receive(blocks, stats) {
     this.pending = Math.max(0, this.pending - 1);
+    this.dispatchEvent(new MessageEvent("stats", { data: stats }));
     this.dispatchEvent(new MessageEvent("blocks", { data: blocks }));
     if (this.pending === 0) this.dispatchEvent(new Event("idle"));
   }
@@ -106,6 +173,7 @@ class StandInSession extends BaseSession {
 
   // Refuses a link as the server would, with an error of the same shape.
   start() {
+    this.beginTake();
     const problem = linkProblem(this.link);
     this.refused = Boolean(problem);
     if (problem) this.error({ to: "start", message: problem });
@@ -121,7 +189,9 @@ class StandInSession extends BaseSession {
   send(block) {
     if (this.refused) return;
     this.pending++;
-    setTimeout(() => this.receive(STREAMS.map(() => block)), 0);
+    const { a, b } = this.takeModels;
+    const stats = { snr: null, models: { a: standInStats(block, this.sampleRate, a), b: standInStats(block, this.sampleRate, b) } };
+    setTimeout(() => this.receive(STREAMS.map(() => block), stats), 0);
   }
 
   // A few seconds of the noise mix on its own, at this.sampleRate, or null.
@@ -161,6 +231,7 @@ class ServerSession extends BaseSession {
   // session would still be there to run them, under the new models' names.
   start() {
     this.started = this.refused = this.gaveUp = false;
+    this.beginTake();
     this.waiting = [];
     this.startLink = this.link;
     this.json({ type: "start", models: [this.chosen?.a, this.chosen?.b], sample_rate: this.sampleRate, noise: this.link });
@@ -229,7 +300,7 @@ class ServerSession extends BaseSession {
       const byName = Object.fromEntries(
         header.streams.map((name, i) => [SERVER_STREAMS[name], samples.slice(i * n, (i + 1) * n)]),
       );
-      this.receive(STREAMS.map((name) => byName[name] ?? new Float32Array(n)));
+      this.receive(STREAMS.map((name) => byName[name] ?? new Float32Array(n)), pageStats(header.stats, this.takeModels));
     }
   }
 }

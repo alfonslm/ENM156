@@ -13,6 +13,7 @@ let seed = "0";
 let addNoise = true;
 let session;
 let voicePowers = [];
+let takeEnergy = { voice: 0, noise: 0 }; // the take's voice and noise streams, summed squares
 let preview = null; // the noise playing on its own
 let previewRequest = 0;
 let previewTimer;
@@ -54,8 +55,18 @@ export function setupMixer(serverSession) {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(updatePreview, 200);
   });
+  // The take's SNR from the voice and noise the server mixed, over the whole take so far.
+  // (The session's per-block SNR is null whenever the voice is silent, so it flickers.)
+  session.addEventListener("blocks", ({ data: [voice, noise] }) => {
+    if (take.state !== "recording" && take.state !== "waiting") return;
+    for (const x of voice) takeEnergy.voice += x * x;
+    for (const x of noise) takeEnergy.noise += x * x;
+    showSnr();
+  });
   listening.addEventListener("state", () => {
     const recording = take.state === "recording";
+    if (recording) takeEnergy = { voice: 0, noise: 0 };
+    showSnr();
     if (recording) previewBox.checked = false;
     previewBox.disabled = recording;
     updatePreview();
@@ -126,12 +137,20 @@ function measureVoice(block) {
   showSnr();
 }
 
+// Before a take: an estimate from the sliders and the microphone. During a take
+// and after it: the voice and noise the server mixed, over the take.
 function showSnr() {
   const noise = mixDbfs(levels);
-  const voice = 10 * Math.log10(voicePowers.reduce((a, b) => a + b, 0) / voicePowers.length);
+  const sessionSnr = takeEnergy.voice && takeEnergy.noise ? 10 * Math.log10(takeEnergy.voice / takeEnergy.noise) : null;
   let text = Number.isFinite(noise) ? `Noise ${noise.toFixed(1)} dBFS.` : "No noise source is on.";
-  if (!voicePowers.length) text += " Speak to measure the SNR.";
-  else if (Number.isFinite(noise)) text += ` Voice ${voice.toFixed(1)} dBFS. SNR ${(voice - noise).toFixed(1)} dB.`;
+  if (take.state !== "idle" && Number.isFinite(sessionSnr)) {
+    text += take.state === "recording" ? ` SNR ${sessionSnr.toFixed(1)} dB.` : ` The take's SNR: ${sessionSnr.toFixed(1)} dB.`;
+  } else if (!voicePowers.length) {
+    text += " Speak to estimate the SNR.";
+  } else if (Number.isFinite(noise)) {
+    const voice = 10 * Math.log10(voicePowers.reduce((a, b) => a + b, 0) / voicePowers.length);
+    text += ` Voice ${voice.toFixed(1)} dBFS. SNR about ${(voice - noise).toFixed(1)} dB (estimate).`;
+  }
   document.getElementById("snr").textContent = text;
 }
 

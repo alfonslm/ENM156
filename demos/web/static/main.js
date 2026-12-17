@@ -2,6 +2,7 @@ import { connect } from "./server.js";
 import { setupListening } from "./listen.js";
 import { setupMixer } from "./mixer.js";
 import { setupModels } from "./models.js";
+import { setupCharts } from "./charts.js";
 import { mic, unsupportedReason, openMic, listMics, processingSettings, setOutput } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -161,6 +162,7 @@ if (reason) {
       await setupListening(session, () => useMic($("mic-select").value));
       setupMixer(session);
       setupModels(session);
+      setupCharts(session);
     } catch (err) {
       showError(`The demo could not start: ${err.message}`);
     }

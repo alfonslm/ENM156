@@ -67,5 +67,43 @@
       <label><input type="radio" name="stream" value="b"> Model B</label>
     </fieldset>
   </section>
+
+  <section id="charts" hidden>
+    <h2>What the models do</h2>
+    <p id="stand-in" class="error" hidden>Stand-in server: every stream is the microphone, and the stats are made up.</p>
+    <h3>Spectrograms, 0 to 8 kHz, the last 6 s</h3>
+    <figure><figcaption>Noisy</figcaption><canvas id="spec-noisy" width="600" height="128"></canvas></figure>
+    <figure><figcaption>Model A</figcaption><canvas id="spec-a" width="600" height="128"></canvas></figure>
+    <figure><figcaption>Model B</figcaption><canvas id="spec-b" width="600" height="128"></canvas></figure>
+
+    <h3>Spikes: each neuron a row, each frame a column</h3>
+    <figure id="spikes-a" hidden>
+      <figcaption>Model A: <span id="spike-rate-a"></span></figcaption>
+      <canvas id="raster-a" width="600" height="128"></canvas>
+    </figure>
+    <figure id="spikes-b" hidden>
+      <figcaption>Model B: <span id="spike-rate-b"></span></figcaption>
+      <canvas id="raster-b" width="600" height="128"></canvas>
+    </figure>
+
+    <h3>Energy</h3>
+    <p class="estimate">An estimate: operation counts times the energy per operation set in <code>[energy]</code> in config.toml (by default 45 nm figures, Horowitz 2014), for hardware built for each model. Not a measurement of this computer.</p>
+    <figure>
+      <p><span class="key" style="background:#257de0"></span>Model A: <span id="energy-a"></span></p>
+      <p><span class="key" style="background:#f47230"></span>Model B: <span id="energy-b"></span></p>
+      <p id="energy-ratio"></p>
+    </figure>
+    <figure>
+      <figcaption>Power</figcaption>
+      <canvas id="power-chart" width="600" height="160"></canvas>
+    </figure>
+    <figure>
+      <figcaption>What the energy goes to</figcaption>
+      <table>
+        <thead><tr><th></th><th>Model A</th><th>Model B</th></tr></thead>
+        <tbody id="parts"></tbody>
+      </table>
+    </figure>
+  </section>
 </body>
 </html>
