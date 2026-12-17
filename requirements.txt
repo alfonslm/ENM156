@@ -34,3 +34,6 @@ matplotlib>=3.8
 
 # --- Issue checks: .github/scripts/check_issues.py ---
 pyyaml>=6.0
+
+# --- Browser demo: demos/web/server.py ---
+aiohttp>=3.9
