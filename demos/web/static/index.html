@@ -32,5 +32,40 @@
       <label><input type="radio" name="output" value="speakers" checked> Speakers: hear it after recording, so the microphone doesn't pick it up</label>
     </fieldset>
   </section>
+
+  <section id="noise" hidden>
+    <h2>Noise</h2>
+    <label><input type="checkbox" id="add-noise" checked> Add noise. Off uses the microphone as it is.</label>
+    <div id="mix">
+      <div id="sliders"></div>
+      <button id="random-mix" type="button">Random mix</button>
+      <span id="seed"></span>
+      <label><input type="checkbox" id="preview"> Hear the noise on its own</label>
+      <p id="snr"></p>
+      <p id="noise-error" class="error" hidden></p>
+    </div>
+  </section>
+
+  <section id="listen" hidden>
+    <h2>Listen</h2>
+    <div id="models">
+      <label>Model A <select id="model-a"></select></label>
+      <span id="model-a-info"></span>
+      <label>Model B <select id="model-b"></select></label>
+      <span id="model-b-info"></span>
+    </div>
+    <button id="record" type="button">Record</button>
+    <span id="take-time"></span>
+    <span id="take-status"></span>
+    <p id="record-error" class="error" hidden></p>
+    <fieldset id="streams">
+      <legend>Hear</legend>
+      <label><input type="radio" name="stream" value="voice"> Voice</label>
+      <label><input type="radio" name="stream" value="noise"> Noise</label>
+      <label><input type="radio" name="stream" value="noisy" checked> Noisy</label>
+      <label><input type="radio" name="stream" value="a"> Model A</label>
+      <label><input type="radio" name="stream" value="b"> Model B</label>
+    </fieldset>
+  </section>
 </body>
 </html>

@@ -1,3 +1,7 @@
+import { connect } from "./server.js";
+import { setupListening } from "./listen.js";
+import { setupMixer } from "./mixer.js";
+import { setupModels } from "./models.js";
 import { mic, unsupportedReason, openMic, listMics, processingSettings, setOutput } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +24,9 @@ function errorText(err) {
 async function fillMicList() {
   const select = $("mic-select");
   // Once the track has ended nothing is selected, so choosing that microphone again fires "change".
-  const current = mic.track?.readyState === "live" ? mic.track.getSettings().deviceId : "";
+  // While the microphone is off after a take (no track), the choice stays.
+  const live = mic.track?.readyState === "live";
+  const current = !mic.track ? select.value : live ? mic.track.getSettings().deviceId : "";
   const options = (await listMics()).map(
     ({ deviceId, label }) => new Option(label, deviceId, false, deviceId === current),
   );
@@ -149,14 +155,23 @@ if (reason) {
     $("mic-allow").hidden = true;
     $("mic-controls").hidden = false;
     startMeter();
+    try {
+      const session = await connect(mic.context.sampleRate);
+      session.addEventListener("error", ({ data }) => data.to === null && showError(data.message));
+      await setupListening(session, () => useMic($("mic-select").value));
+      setupMixer(session);
+      setupModels(session);
+    } catch (err) {
+      showError(`The demo could not start: ${err.message}`);
+    }
   });
   $("mic-select").addEventListener("change", (e) => useMic(e.target.value));
   navigator.mediaDevices.addEventListener("devicechange", async () => {
-    if (!mic.track) return;
+    if (!mic.context) return; // before permission
     if (lostDeviceId && (await listMics()).some((m) => m.deviceId === lostDeviceId)) {
       useMic(lostDeviceId); // the unplugged microphone is back
       return;
     }
-    fillMicList();
+    fillMicList(); // also while the microphone is off after a take
   });
 }
