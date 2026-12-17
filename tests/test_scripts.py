@@ -6,7 +6,8 @@ script end to end on it with tiny settings, on the CPU:
   - train.py, train_pesq.py (a spiking model, on make_mixtures' output),
     train_filterbank.py
   - evaluate.py on a model and on saved samples, make_samples.py, prune.py,
-    compare_oracles.py
+    compare_oracles.py; evaluate.py --save-scores stores the scores in the
+    checkpoint, and the scripts after it still load that checkpoint
   - live_demo.py on a recording, written to a file (no sound card)
 This only checks that the scripts run and write what they should, not that
 anything trains well. config.local.toml is still read, so every setting that
@@ -29,6 +30,9 @@ import pyarrow.parquet as pq
 import soundfile as sf
 
 from fake_audio import noise, speech  # tests/ is on the path: this file's folder
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from denoiser.model import checkpoint_info  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
@@ -197,8 +201,16 @@ def main() -> None:
 
         # evaluation and the tools that use a trained model
         if (mlp / "model.pt").is_file():
-            run("evaluate.py --model", [str(SRC / "evaluate.py"), *common, "--model", str(mlp / "model.pt"),
-                                        "--num-clips", "2"], tmp)
+            if run("evaluate.py --model --save-scores", [str(SRC / "evaluate.py"), *common,
+                                                         "--model", str(mlp / "model.pt"), "--num-clips", "2",
+                                                         "--save-scores"], tmp):
+                test = checkpoint_info(mlp / "model.pt").get("test", {})
+                check("pesq" in test.get("scores", {}).get("denoised", {}),
+                      "evaluate.py --save-scores stores the denoised scores in the checkpoint")
+                settings = {k: test.get(k) for k in ("split", "num_clips", "clips", "every", "data")}
+                check(settings == {"split": "test", "num_clips": 2, "clips": 2, "every": 1,
+                                   "data": ["voicebank/test-00000-of-00001.parquet"]},
+                      f"... with the settings and test files: {settings}")
             run("evaluate.py on samples", [str(SRC / "evaluate.py"), *common, "--model", "",
                                            "--samples-dir", str(mlp / "samples")], tmp)
             run("make_samples.py", [str(SRC / "make_samples.py"), *common, "--set", "train.num_samples=2",

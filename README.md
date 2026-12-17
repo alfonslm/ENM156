@@ -122,6 +122,8 @@ edit or remove that line in the file, since `--set` can't override it.
 
 ### Evaluation
 
+`--save-scores` also stores the scores in the checkpoint as `info["test"]`, with the split, clip count and test data; `checkpoint_info(path)` in `denoiser.model` reads them.
+
 ```bash
 .venv/bin/python src/evaluate.py --model runs/default/model.pt  # SI-SDR, PESQ, STOI, CSIG/CBAK/COVL, SSNR on test clips
 .venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt

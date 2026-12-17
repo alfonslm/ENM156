@@ -17,6 +17,10 @@ per operation are set in [energy].
 The scores are computed in worker processes (--workers, default: one per CPU
 core, at most MAX_WORKERS), so with --model they run while the model works on
 the next clips.
+
+With --model and --save-scores, the scores are also stored in the checkpoint
+(info["test"], with the settings and test files they came from), so the demo
+can show them; denoiser.model.checkpoint_info reads them back.
 """
 import argparse
 import json
@@ -35,7 +39,7 @@ from pystoi import stoi
 from denoiser.config import UNCHECKED, add_config_args, get_device, load_config, resolve_path
 from denoiser.data import load_pairs, split_files
 from denoiser.metrics import composite
-from denoiser.model import describe_model, load_checkpoint
+from denoiser.model import ReadCheckpoint, describe_model, load_checkpoint, load_for_scores, save_test_scores
 from denoiser.pipeline import denoise
 from denoiser.snn.stats import CostMeter, cost_lines
 
@@ -265,6 +269,19 @@ def print_results(results: dict[str, Scores]) -> None:
         print(f"{kind:14s}" + "".join(f"{m[name]:8.3f}" for name in METRICS))
 
 
+def store_scores(read: ReadCheckpoint, test: dict) -> None:
+    """Stores the scores in the checkpoint, after they're printed, so a failed
+    save loses nothing; says so when it fails or the file changed meanwhile."""
+    try:
+        saved = save_test_scores(read, test)
+    except OSError as e:
+        raise SystemExit(f"Couldn't store the scores in {read.path}: {e}")
+    if not saved:
+        raise SystemExit(f"{read.path} changed during the evaluation (a newer model saved to it?), "
+                         "so the scores weren't stored in it")
+    print(f"Stored the scores in {read.path}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -277,15 +294,21 @@ def main() -> None:
     ap.add_argument("--split", default="test", choices=("test", "val"),
                     help="val: for choosing between models, so the test set stays untouched.")
     ap.add_argument("--every", type=int, default=1, help="Score each Nth clip of the split only.")
+    ap.add_argument("--save-scores", action="store_true",
+                    help='Also store the scores in the checkpoint, as info["test"] (see checkpoint_info).')
     ap.add_argument("--workers", type=int, default=None,
                     help=f"Processes that compute the scores (default: one per CPU core, at most {MAX_WORKERS}).")
     add_config_args(ap)
     args = ap.parse_args()
+    if args.save_scores and (args.split != "test" or not args.model):
+        ap.error("--save-scores needs --model and --split test")
     cfg = load_config(args.set)
+    read = load_for_scores(args.model) if args.save_scores else None  # the model scored is the one stored
 
     if args.model:
         device = get_device(cfg)
-        model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
+        model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set,
+                                           checkpoint=read.checkpoint if read else None)
         print(f"Evaluating {args.model} on up to {args.num_clips} {args.split} clips"
               + (f", each {args.every}th" if args.every > 1 else "") + "...")
         print(f"  {describe_model(model_cfg)}")
@@ -300,6 +323,8 @@ def main() -> None:
                                         args.workers)
         if len(fixed) > len(cached):
             save_cache(key, fixed, cache)
+        test = {"scores": results, "split": args.split, "num_clips": args.num_clips, "clips": len(fixed),
+                "every": args.every, "data": [f"{f.parent.name}/{f.name}" for f in files]}
         lines = cost_lines(meter.cost(model_cfg), model_cfg)
         width = max(len(label) for label, _ in lines)
         for label, text in lines:
@@ -309,6 +334,8 @@ def main() -> None:
         print(f"Evaluating samples in {samples_dir}...")
         results = evaluate_triples(load_samples_dir(samples_dir), workers=args.workers)
     print_results(results)
+    if read:
+        store_scores(read, test)
 
 
 if __name__ == "__main__":
