@@ -121,6 +121,14 @@ function startMeter() {
   let clippedAt = -Infinity; // time of the last clipped sample, to keep the meter red long enough to see
 
   function draw() {
+    requestAnimationFrame(draw);
+    if (mic.track?.readyState !== "live") {
+      // Closed after a take, or unplugged: off, not a level.
+      shown = 0;
+      $("meter-bar").style.width = "0%";
+      $("meter-db").textContent = "off";
+      return;
+    }
     let peak = 0;
     for (const analyser of analysers) {
       analyser.getFloatTimeDomainData(samples);
@@ -133,7 +141,6 @@ function startMeter() {
     $("meter-bar").style.width = `${percent}%`;
     $("meter-bar").classList.toggle("clip", performance.now() - clippedAt < 1000);
     $("meter-db").textContent = Number.isFinite(db) ? `${db.toFixed(1)} dB` : "-∞ dB";
-    requestAnimationFrame(draw);
   }
   draw();
 }

@@ -71,6 +71,12 @@
     <span id="take-time"></span>
     <span id="take-status"></span>
     <p id="record-error" class="error" hidden></p>
+    <div id="player" hidden>
+      <button id="play" type="button">Play</button>
+      <button id="rewind" type="button">Back to the start</button>
+      <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Position in the take">
+      <span id="position"></span>
+    </div>
     <fieldset id="streams">
       <legend>Hear</legend>
       <label><input type="radio" name="stream" value="voice"> Voice</label>

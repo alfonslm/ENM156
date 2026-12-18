@@ -13,7 +13,7 @@ export function setupCharts(session) {
   const showEnergy = setupEnergy(session, onReset);
   listening.addEventListener("state", () => {
     if (take.state === "recording") resets.forEach((reset) => reset());
-    if (take.state === "looping") showEnergy(); // the take's totals
+    if (take.state === "ready") showEnergy(); // the take's totals
   });
   document.getElementById("stand-in").hidden = !session.standIn;
   document.getElementById("charts").hidden = false;

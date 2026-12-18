@@ -315,3 +315,21 @@ canvas {
 .model-b {
   background: var(--model-b);
 }
+
+#player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 1rem;
+}
+
+#seek {
+  width: 20rem;
+  max-width: 100%;
+}
+
+#take-time,
+#take-status {
+  margin-left: 1rem;
+}

@@ -53,7 +53,7 @@ function power(model) {
 }
 
 function show() {
-  const done = take.state === "looping";
+  const done = take.state === "ready";
   for (const slot of SLOTS) {
     const model = models[slot];
     const realtime = model.realtime === null ? "" : `, needs ${Math.round(model.realtime * 100)} % of real time`;
