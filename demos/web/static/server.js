@@ -67,9 +67,11 @@ const STAND_IN_MODELS = [
 ];
 
 // Made-up stats in the page's shape, for the stand-in.
-function standInStats(block, sampleRate, model) {
+// `start` is the block's first sample in the take, so the frames add up to the take's length.
+function standInStats(block, start, sampleRate, model) {
   const rms = Math.sqrt(block.reduce((sum, x) => sum + x * x, 0) / block.length);
-  const frames = Math.round(block.length / sampleRate / model.frameSeconds);
+  const frameSamples = model.frameSeconds * sampleRate;
+  const frames = Math.floor((start + block.length) / frameSamples) - Math.floor(start / frameSamples);
   const snn = model.type === "snn";
   return {
     frameSeconds: model.frameSeconds,
@@ -174,6 +176,7 @@ class StandInSession extends BaseSession {
   // Refuses a link as the server would, with an error of the same shape.
   start() {
     this.beginTake();
+    this.takeSamples = 0; // the take's samples sent so far
     const problem = linkProblem(this.link);
     this.refused = Boolean(problem);
     if (problem) this.error({ to: "start", message: problem });
@@ -190,7 +193,9 @@ class StandInSession extends BaseSession {
     if (this.refused) return;
     this.pending++;
     const { a, b } = this.takeModels;
-    const stats = { snr: null, models: { a: standInStats(block, this.sampleRate, a), b: standInStats(block, this.sampleRate, b) } };
+    const start = this.takeSamples;
+    this.takeSamples += block.length;
+    const stats = { snr: null, models: { a: standInStats(block, start, this.sampleRate, a), b: standInStats(block, start, this.sampleRate, b) } };
     setTimeout(() => this.receive(STREAMS.map(() => block), stats), 0);
   }
 

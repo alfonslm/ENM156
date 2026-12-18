@@ -1,7 +1,7 @@
 // Energy: each model's power and energy so far, their ratio, a power chart,
 // and what the energy goes to. Every number is the session's, added up.
 
-import { take } from "./listen.js";
+import { listening, take } from "./listen.js";
 import { colour, theme } from "./theme.js";
 
 const SLOTS = ["a", "b"];
@@ -40,8 +40,7 @@ function add(stats) {
     let seconds = model.recent.reduce((sum, [, s]) => sum + s, 0);
     while (seconds > 1) seconds -= model.recent.shift()[1];
   }
-  points.push([models.a.seconds, power(models.a), power(models.b)]);
-  while (points.length && points[0][0] < models.a.seconds - CHART_SECONDS) points.shift();
+  points.push([models.a.seconds, power(models.a), power(models.b)]); // all of the take's
   show();
 }
 
@@ -92,16 +91,20 @@ function showParts() {
   );
 }
 
-// Both models' power over the last CHART_SECONDS, on one axis in µW.
+// Both models' power on one axis in µW: over the last CHART_SECONDS while
+// recording, over the whole take after it, with a line where the player is.
 function drawPower() {
   const canvas = $("power-chart");
   const g = canvas.getContext("2d");
   const { width, height } = canvas;
   const [left, right, top, bottom] = [72, 24, 8, 20];
   g.clearRect(0, 0, width, height);
-  const highest = Math.max(1, ...points.flatMap(([, a, b]) => [a, b])) * 1.1;
-  const end = Math.max(CHART_SECONDS, models.a.seconds);
-  const x = (t) => left + ((t - (end - CHART_SECONDS)) / CHART_SECONDS) * (width - left - right);
+  const whole = take.state === "ready" && models.a.seconds > 0;
+  const span = whole ? models.a.seconds : CHART_SECONDS;
+  const end = whole ? span : Math.max(CHART_SECONDS, models.a.seconds);
+  const shown = points.filter(([t]) => t >= end - span);
+  const highest = Math.max(1, ...shown.flatMap(([, a, b]) => [a, b])) * 1.1;
+  const x = (t) => left + ((t - (end - span)) / span) * (width - left - right);
   const y = (uw) => top + (1 - uw / highest) * (height - top - bottom);
 
   g.font = "12px system-ui, sans-serif";
@@ -116,22 +119,32 @@ function drawPower() {
     g.stroke();
     g.fillText(`${round(uw)} µW`, 4, y(uw) + 4);
   }
-  g.fillText(`the last ${CHART_SECONDS} s`, left, height - 4);
+  const length = take.seconds ?? span; // the take's own length, as the player shows it
+  g.fillText(whole ? `the whole take, ${length.toFixed(1)} s` : `the last ${CHART_SECONDS} s`, left, height - 4);
 
   SLOTS.forEach((slot, s) => {
-    if (!points.length) return;
+    if (!shown.length) return;
     g.strokeStyle = colour(`model-${slot}`);
     g.lineWidth = 2;
     g.beginPath();
-    points.forEach(([t, ...uw], i) => (i ? g.lineTo(x(t), y(uw[s])) : g.moveTo(x(t), y(uw[s]))));
+    shown.forEach(([t, ...uw], i) => (i ? g.lineTo(x(t), y(uw[s])) : g.moveTo(x(t), y(uw[s]))));
     g.stroke();
-    const [t, ...uw] = points[points.length - 1];
+    const [t, ...uw] = shown[shown.length - 1];
     const label = slot.toUpperCase();
     // Cleared behind, so the page background shows and no grid line crosses the label.
     g.clearRect(x(t) + 2, y(uw[s]) - 8, g.measureText(label).width + 4, 15);
     g.fillStyle = colour("fg");
     g.fillText(label, x(t) + 4, y(uw[s]) + 4);
   });
+  if (whole && take.seconds) {
+    const px = Math.round(x((take.position / take.seconds) * span)) + 0.5;
+    g.strokeStyle = colour("fg");
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(px, top);
+    g.lineTo(px, height - bottom);
+    g.stroke();
+  }
 }
 
 export function setupEnergy(session, onReset) {
@@ -139,5 +152,6 @@ export function setupEnergy(session, onReset) {
   session.addEventListener("stats", ({ data }) => add(data));
   onReset(reset);
   theme.addEventListener("change", show);
+  listening.addEventListener("position", drawPower);
   return show; // to call when the take ends
 }

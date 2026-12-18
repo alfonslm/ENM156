@@ -2,7 +2,8 @@
 // the blocks the page already plays.
 
 import { STREAMS } from "./server.js";
-import { rgb, theme } from "./theme.js";
+import { rgb, colour, theme } from "./theme.js";
+import { listening, take } from "./listen.js";
 
 const SIZE = 1024; // FFT length; a column every SIZE / 2 samples
 const TOP_HZ = 8000; // the models' band at 16 kHz
@@ -82,32 +83,41 @@ class Spectrogram {
     const re = Float32Array.from(samples, (x, i) => x * hann[i]);
     const im = new Float32Array(SIZE);
     fft(re, im);
-    const { width, height } = this.canvas;
+    const { height } = this.canvas;
     const levels = new Float32Array(height);
     for (let y = 0; y < height; y++) {
       const bin = Math.floor(((height - 1 - y) / height) * this.bins);
       const db = 10 * Math.log10((re[bin] ** 2 + im[bin] ** 2) / (SIZE / 4) ** 2 + 1e-20);
       levels[y] = Math.max(0, Math.min(1, (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)));
     }
-    this.columns.push(levels);
-    if (this.columns.length > width) this.columns.shift();
+    this.columns.push(levels); // all of the take's, so it can be shown whole after it ends
   }
 
   // One hue: the background for quiet, this spectrogram's colour for loud.
+  // While recording the last canvas-width columns, after a take the whole take,
+  // with a line where the player is.
   draw() {
     const { width, height } = this.canvas;
     const [quiet, loud] = [rgb("bg"), rgb(this.loud)];
     const pixels = this.context.createImageData(width, height);
-    const left = width - this.columns.length;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const v = x < left ? 0 : this.columns[x - left][y];
+    const n = this.columns.length;
+    const whole = take.state === "ready" && n > 0;
+    const left = width - Math.min(n, width);
+    const columnAt = (x) => (whole ? Math.floor((x * n) / width) : x < left ? -1 : n - width + x);
+    for (let x = 0; x < width; x++) {
+      const column = this.columns[columnAt(x)];
+      for (let y = 0; y < height; y++) {
+        const v = column ? column[y] : 0;
         const at = 4 * (y * width + x);
         for (let k = 0; k < 3; k++) pixels.data[at + k] = quiet[k] + (loud[k] - quiet[k]) * v;
         pixels.data[at + 3] = 255;
       }
     }
     this.context.putImageData(pixels, 0, 0);
+    if (whole && take.seconds) {
+      this.context.fillStyle = colour("fg");
+      this.context.fillRect(Math.round((take.position / take.seconds) * (width - 1)), 0, 1, height);
+    }
   }
 }
 
@@ -118,4 +128,8 @@ export function setupSpectrograms(session, onReset) {
   });
   onReset(() => spectrograms.forEach((s) => s.clear()));
   theme.addEventListener("change", () => spectrograms.forEach((s) => s.draw()));
+  for (const event of ["state", "position"]) listening.addEventListener(event, () => spectrograms.forEach((s) => s.draw()));
+  listening.addEventListener("state", () => {
+    document.getElementById("spec-span").textContent = take.state === "ready" ? "the whole take" : "the last 6 s";
+  });
 }

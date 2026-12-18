@@ -167,6 +167,8 @@ async function stop() {
   seek.max = takeLength;
   seek.value = 0;
   wantPlaying = false;
+  take.position = 0; // not the last take's, until the player's first report
+  take.seconds = takeLength / mic.context.sampleRate;
   player.port.postMessage({ take: streams }, streams.map((a) => a.buffer));
   setState("ready");
 }
@@ -200,8 +202,12 @@ function showPosition({ at, playing }) {
   showTimeAt(seeking ? Number(document.getElementById("seek").value) : at);
 }
 
+// Also tells the charts where the player is: take.position and take.seconds, in seconds.
 function showTimeAt(at) {
   const rate = mic.context.sampleRate;
+  take.position = at / rate;
+  take.seconds = takeLength / rate;
+  listening.dispatchEvent(new Event("position"));
   document.getElementById("position").textContent = `${(at / rate).toFixed(1)} s of ${(takeLength / rate).toFixed(1)} s`;
 }
 
