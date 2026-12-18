@@ -87,3 +87,34 @@ jobs:
           done
           docker logs demo
           [ "$(docker inspect -f '{{.State.Running}}' demo)" = true ] && [ -n "$up" ]
+
+      # The running server from the step before: its list, then a session with both defaults.
+      - name: Check that the defaults are listed, SNN first, and run live
+        if: env.PUBLISH != 'true' && hashFiles('demos/web/server.py') != ''
+        run: |
+          docker exec -i demo python - <<'PY' || { docker logs --tail 80 demo; exit 1; }
+          import asyncio, aiohttp
+          listed = [line.split()[1] for line in open("demos/web/default-models.sha256")
+                    if line.strip() and not line.startswith("#")]
+          expected = sorted(f"default-models/{name}" for name in listed)
+
+          async def main():
+              async with aiohttp.ClientSession() as http, http.ws_connect("http://127.0.0.1:8000/ws") as ws:
+                  hello = await ws.receive_json(timeout=60)
+                  models = {m["name"]: m for m in hello["models"]}
+                  for name, m in models.items():
+                      print(name, m["config"]["model"]["type"], "live:", m["live"])
+                  assert list(models) == expected, f"listed {list(models)}, expected {expected}"
+                  assert all(m["live"] is None for m in models.values()), "a default can't run live"
+                  if expected:
+                      assert models[expected[0]]["config"]["model"]["type"] == "snn", "model A isn't the SNN"
+                      await ws.send_json({"type": "start", "models": expected, "sample_rate": 48000, "noise": ""})
+                      started = await ws.receive_json(timeout=120)
+                      assert started["type"] == "started", started
+                      await ws.send_bytes(bytes(4 * 4800))  # 0.1 s of silence
+                      block = await ws.receive_json(timeout=60)
+                      assert block["type"] == "block", block
+                      print("a session with", expected, "ran a block:", block["streams"])
+
+          asyncio.run(main())
+          PY

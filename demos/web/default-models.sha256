@@ -2,3 +2,5 @@
 # MODELS_RELEASE in demos/web/Dockerfile names. One line each, as
 # `sha256sum <file>` prints it:
 #   <sha256>  <file name>
+ad7ce7f103311d00b38a440a6b0fcc14960ca48e2dd3c1c99864557938b9e8ff  snn-4x256-real-noise.pt
+fbe9527a4eb268ec6a3bbc572a4187d8e2d9b1f9549d76fa00fc6a539f8cd78f  tcn-6x256.pt

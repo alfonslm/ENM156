@@ -21,9 +21,13 @@ docker run -p 127.0.0.1:8000:8000 -v ./models:/models ghcr.io/supersonic-lumina/
 
 `./models` is a folder of your own checkpoints, and can be left out. Then open http://localhost:8000. [web/README.md](web/README.md) explains the page and the options.
 
-The image also has two default checkpoints. To set them once they're picked (#110):
+The image has two default checkpoints, from the `demo-models` release:
 
-1. Upload both checkpoints to a GitHub release with the tag `demo-models`.
-2. Run `sha256sum <file>` for each, and put the two lines it prints in [web/default-models.sha256](web/default-models.sha256).
+| | Checkpoint | Model | Trained on | VoiceBank PESQ, STOI |
+|-|-|-|-|-|
+| A | `snn-4x256-real-noise.pt` | spiking, 4 layers of 256 | DNS-4 | 2.64, 0.929 |
+| B | `tcn-6x256.pt` | causal TCN, 6 layers of 256 | VCTK + DEMAND | 3.01, 0.937 |
 
-The image downloads them when it's built and checks each against its SHA-256. A mismatch stops the build. Until the list has a line, the image has no defaults.
+They were trained on different data, so they compare energy, not quality.
+
+To change them, upload the checkpoints to that release, and put the lines `sha256sum <file>` prints for them in [web/default-models.sha256](web/default-models.sha256). The image downloads them when it's built and checks each against its SHA-256: a mismatch stops the build.
