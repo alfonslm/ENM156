@@ -3,11 +3,22 @@
 The page records the microphone, the server runs two models on it and sends
 back what the page plays and draws (#107).
 
+Without Docker, from the repository's root, with Python 3.11 or newer
+(Linux or macOS; on Windows use Docker, below):
+
 ```
-PYTHONPATH=src .venv/bin/python demos/web/server.py --models runs
+python3 -m venv .venv
+.venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python demos/web/fetch_defaults.py https://github.com/supersonic-lumina/ENM156/releases/download/demo-models default-models
+PYTHONPATH=src .venv/bin/python demos/web/server.py --models default-models
 ```
 
-then open http://localhost:8000. `--models` takes one or more folders. It
+then open http://localhost:8000. `requirements.txt` is the repository's, and
+has aiohttp for the server. `fetch_defaults.py` downloads the checkpoints
+listed in `default-models.sha256` and checks their SHA-256; your own
+checkpoints, such as `runs` after training, can be given instead or as well.
+`--models` takes one or more folders. It
 listens on 127.0.0.1, port 8000; `--host 0.0.0.0` makes it reachable from
 outside the machine, which Docker needs, and `--port` changes the port.
 
