@@ -13,7 +13,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import active_power  # noqa: E402
-from twomic.scene import C, NoisePool, diffuse, make_scene, on_sphere, room_response  # noqa: E402
+from twomic.scene import C, NoisePool, coherent_noise, diffuse, make_scene, on_sphere, room_response  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 
 SR = 16000
@@ -77,7 +77,7 @@ def all_round_noise():
     textbook result for a diffuse field. 5 cm, where it drops well below 1."""
     rng = np.random.default_rng(1)
     pool = NoisePool({"hiss": rng.normal(size=60 * SR)})
-    pairs = [diffuse(pool, "hiss", 2 * SR, 0.05, np.array([1.0, 0, 0]), 24, SR, rng) for _ in range(30)]
+    pairs = [diffuse(pool, "hiss", 2 * SR, [0, 0.05], np.array([1.0, 0, 0]), 24, SR, rng) for _ in range(30)]
     freqs = np.array([500, 1500, 3000, 5000])
     return np.allclose(coherence(pairs, freqs), np.sinc(2 * freqs * 0.05 / C), atol=0.1)
 
@@ -89,7 +89,7 @@ def noise_direction():
     pool = NoisePool({"hiss": np.random.default_rng(1).normal(size=20 * SR)})
     for seed in range(4):
         towards = on_sphere(1, np.random.default_rng(seed))[0]
-        a, b = diffuse(pool, "hiss", 8192, 0.05, axis, 1, SR, np.random.default_rng(seed))
+        a, b = diffuse(pool, "hiss", 8192, [0, 0.05], axis, 1, SR, np.random.default_rng(seed))
         ok &= np.allclose(phase_delay(a, b, [500, 1500]), 0.05 * (towards @ axis) / C, atol=1e-6)
     return ok
 
@@ -105,7 +105,7 @@ def scene_parts():
     again, _, _ = make_scene(speech, pool, cfg, np.random.default_rng(7))
     noise = noisy[:, 0] - clean
     snr = 10 * np.log10(active_power(clean, SR) / (noise ** 2).mean())
-    return (noisy.shape == (4 * SR, 2) and clean.shape == (4 * SR,) and np.array_equal(noisy, again)
+    return (noisy.shape == (4 * SR, 4) and clean.shape == (4 * SR,) and np.array_equal(noisy, again)
             and abs(snr - 3) < 0.1 and abs(info["snr"] - 3) < 1e-9 and abs(noisy).max() <= 1)
 
 
@@ -118,12 +118,27 @@ def microphones_differ():
     noisy, _, info = make_scene(rng.normal(size=2 * SR), NoisePool({"n": rng.normal(size=20 * SR)}), cfg, rng)
     late = phase_delay(noisy[:, 0], noisy[:, 1], [1000, 3000], n=2 * SR)
     level = 20 * np.log10(noisy[:, 1].std() / noisy[:, 0].std())
-    expected = 20 * np.log10(info["distance"] / (info["distance"] + cfg["scene"]["spacing"])) + info["mic_gain_db"]
-    return np.allclose(late, cfg["scene"]["spacing"] / C, atol=2e-6) and abs(level - expected) < 0.1
+    expected = 20 * np.log10(info["distance"] / (info["distance"] + cfg["scene"]["places"][1])) + float(info["mic_gain_db"].split(",")[0])
+    return np.allclose(late, cfg["scene"]["places"][1] / C, atol=2e-6) and abs(level - expected) < 0.1
+
+
+def third_microphone():
+    """Further behind: a longer delay, and the tail and the background
+    noise are as alike between any two microphones as their distance says."""
+    cfg = load_settings(["scene.snr=[60, 60]", "scene.self_noise_db=-120", "scene.rt60=[0, 0]",
+                         "scene.talker_angle=0", "scene.mic_phase_deg=0"])
+    rng = np.random.default_rng(2)
+    noisy, _, _ = make_scene(rng.normal(size=2 * SR), NoisePool({"n": rng.normal(size=20 * SR)}), cfg, rng)
+    late = phase_delay(noisy[:, 0], noisy[:, 2], [1000, 3000], n=2 * SR)
+    freqs = np.array([500, 1500, 3000, 5000])
+    tail = [coherent_noise(np.array([0, 0.05, 0.1]), 2 * SR, SR, rng) for _ in range(30)]
+    return np.allclose(late, cfg["scene"]["places"][2] / C, atol=2e-6) and all(
+        np.allclose(coherence([(t[a], t[b]) for t in tail], freqs), np.sinc(2 * freqs * d / C), atol=0.1)
+        for a, b, d in ((0, 1, 0.05), (1, 2, 0.05), (0, 2, 0.1)))
 
 
 def bad_setting():
-    for item, near in (("scene.spaceing=0.02", "scene.spacing"), ("twomic.mic=1", "twomic.mics"),
+    for item, near in (("scene.place=[0]", "scene.places"), ("twomic.mic=1", "twomic.mics"),
                        ("train.epoch=1", "train.epochs")):
         try:
             load_settings([item])
@@ -131,7 +146,7 @@ def bad_setting():
         except SystemExit as e:
             if near not in str(e):
                 return False
-    return load_settings(["scene.spacing=0.02", "train.epochs=3"])["scene"]["spacing"] == 0.02
+    return load_settings(["scene.places=[0, 0.02]", "train.epochs=3"])["scene"]["places"] == [0, 0.02]
 
 
 CHECKS = {
@@ -142,6 +157,7 @@ CHECKS = {
     "all-round noise: from in front, later at the second microphone": noise_direction,
     "scene: parts, SNR, repeatable": scene_parts,
     "scene: second microphone's delay and level": microphones_differ,
+    "scene: third microphone": third_microphone,
     "settings: misspelt ones refused": bad_setting,
 }
 

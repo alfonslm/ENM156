@@ -1,7 +1,7 @@
 """
-Denoises a WAV file recorded with two microphones, written as 16 kHz mono.
-Channel 1 must be the microphone nearest the talker, and the microphones as
-far apart as in the scenes the model was trained on.
+Denoises a WAV file recorded with several microphones, written as 16 kHz mono.
+The channels must be the microphones the model listens to, in the order it
+prints, the one nearest the talker first.
 
   .venv/bin/python -m twomic.denoise recording.wav denoised.wav --model twomic/models/two_mics_tcn.pt
 """
@@ -31,9 +31,9 @@ def main(argv=None):
     model, cfg = load_checkpoint(args.model, cfg, device)
     print(describe(cfg))
     wav, file_sr = sf.read(args.input, dtype="float32", always_2d=True)
-    mics, sr = cfg["twomic"]["mics"], cfg["data"]["sample_rate"]
+    mics, sr = len(cfg["twomic"]["mics"]), cfg["data"]["sample_rate"]
     if wav.shape[1] < mics:
-        raise SystemExit(f"{args.input} has one channel; the model needs the two microphones as two channels")
+        raise SystemExit(f"{args.input} has {wav.shape[1]} channel(s); the model needs {mics}, one per microphone")
     if file_sr != sr:
         common = gcd(sr, file_sr)
         wav = resample_poly(wav, sr // common, file_sr // common, axis=0).astype("float32")

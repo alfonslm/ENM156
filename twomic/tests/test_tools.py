@@ -21,7 +21,7 @@ from denoiser.make_mixtures import ParquetWriter  # noqa: E402
 from twomic import denoise, evaluate, make_scenes  # noqa: E402
 from twomic.model import load_checkpoint, make_model  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
-from twomic.train import evaluate_loss, load_scenes, stack_scenes, train  # noqa: E402
+from twomic.train import Loss, load_scenes, train, validate, with_target  # noqa: E402
 
 SR = 16000
 CPU = torch.device("cpu")
@@ -72,7 +72,7 @@ def scenes_from_wavs(tmp, rng):
     noisy, sr = sf.read(io.BytesIO(train_rows[0]["noisy"]["bytes"]))
     clean, _ = sf.read(io.BytesIO(train_rows[0]["clean"]["bytes"]))
     return ((len(train_rows), len(val_rows), len(test_rows)) == (12, 4, 3) and sr == SR
-            and noisy.shape == (SR, 2) and clean.shape == (SR,)
+            and noisy.shape == (SR, 4) and clean.shape == (SR,)
             and {r["speaker"] for r in train_rows} == {"p1", "p2", "p3"} and {r["speaker"] for r in val_rows} == {"p4"}
             and -5 <= train_rows[0]["snr"] <= 15
             # never adds to a folder that has the split already
@@ -105,19 +105,18 @@ def scenes_from_voicebank(tmp, rng):
 def training(tmp, rng):
     """It learns, and leaves a model that loads with its settings."""
     cfg = load_settings([f"twomic.scenes_dir={tmp / 'scenes'}", f"twomic.output_dir={tmp / 'run'}",
-                         "model.output=mask", "model.hidden=[32]", "train.epochs=6", "train.crop_frames=20",
-                         "train.batch_size=200", "train.seed=0", "train.warmup_steps=0",  # there are only some 40 batches
-                         "data.device=cpu"])
+                         "model.output=mask", "model.hidden=[32]", "train.epochs=15", "pesq.batch_size=2",
+                         "pesq.crop_seconds=0.9", "twomic.frame_scale=0.03", "train.lr=0.01", "train.warmup_steps=0", "data.device=cpu"])
     out, err = sys.stdout, sys.stderr
     try:
         quietly(train, cfg)
     finally:
         sys.stdout, sys.stderr = out, err  # train() copies them to its log
-    val = stack_scenes(load_scenes(cfg, "val", 0), cfg, CPU)
+    val, criterion = with_target(load_scenes(cfg, "val", 0), cfg), Loss(cfg, CPU)
     model, stored = load_checkpoint(tmp / "run" / "model.pt", load_settings(), CPU)
     torch.manual_seed(0)
-    before = evaluate_loss(make_model(cfg), val, cfg, CPU)
-    return evaluate_loss(model, val, stored, CPU) < 0.8 * before and "val_loss" in (tmp / "run" / "log.txt").read_text()
+    before, after = (validate(m, val, criterion, CPU) for m in (make_model(cfg), model))
+    return after < 0.9 * before and stored["twomic"]["mics"] == [0, 2] and "val_loss" in (tmp / "run" / "log.txt").read_text()
 
 
 def scoring(tmp, rng):
@@ -135,7 +134,7 @@ def scoring(tmp, rng):
     (noisy, model) = results.values()
     return same["error"] == 0 < perfect["error"] and same["si_sdr"] > 60 and (
         abs(loud["snr"] + 3) < 0.01) and model["error"] < noisy["error"] and (
-        "noisy" in out.getvalue())
+        {"estoi", "estoi_p", "s_n", "pesq"} <= set(model) and "noisy" in out.getvalue())
 
 
 def denoising_a_file(tmp, rng):
@@ -146,7 +145,7 @@ def denoising_a_file(tmp, rng):
     quietly(denoise.main, [str(tmp / "two.wav"), str(tmp / "out.wav"), *model])
     out, sr = sf.read(tmp / "out.wav")
     return (sr == SR and out.shape == (16003,) and 0 < abs(out).max()
-            and refused(denoise.main, [str(tmp / "one.wav"), str(tmp / "x.wav"), *model], says="two"))
+            and refused(denoise.main, [str(tmp / "one.wav"), str(tmp / "x.wav"), *model], says="microphone"))
 
 
 def mono_data_refused(tmp, rng):
@@ -166,6 +165,7 @@ CHECKS = {  # in this order: later ones use what earlier ones made
 
 
 def main():
+    torch.set_num_threads(1)  # the batches are tiny: more threads mostly wait for each other
     rng, failed = np.random.default_rng(0), False
     with tempfile.TemporaryDirectory() as tmp:
         for name, check in CHECKS.items():

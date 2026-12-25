@@ -1,8 +1,8 @@
 """
-Checks what the two-microphone model gets and gives: that microphone 0's part
+Checks what a model with more microphones gets and gives: that microphone 0's part
 of the input is exactly the project's own input, that the added phase
-difference is the arrival time's, what merged bands hold, that training crops
-equal whole clips, that no output depends on later sound, and that checkpoints
+difference is the arrival time's, what merged bands hold, that a
+training batch is made of the scenes, that no output depends on later sound, and that checkpoints
 come back the same. Runs on random audio.
 
   .venv/bin/python twomic/tests/test_model.py
@@ -13,30 +13,32 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser import model as mono_model, pipeline  # noqa: E402
-from denoiser.data import epoch_crops  # noqa: E402
-from twomic.inputs import enhance, features, n_inputs  # noqa: E402
+from twomic.inputs import enhance, features, n_inputs, split_output  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
-from twomic.train import crop_batch, stack_scenes  # noqa: E402
+from twomic.target import band_split, processed  # noqa: E402
+from twomic.train import Loss, batch_of, swap_in_clean, with_target  # noqa: E402
 
 SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
          ["model.type=tcn", "model.output=mask"], ["model.type=tcn", "model.output=complex_mask", "stft.hop=64"]]
 MERGED = [CASES[0] + ["twomic.bands=8", "twomic.direction_bands=4"],
           CASES[3] + ["twomic.bands=16", "twomic.direction_bands=8"],
-          CASES[2] + ["twomic.bands=8", "twomic.mics=1"]]
+          CASES[2] + ["twomic.bands=8", "twomic.mics=[0]"], CASES[3] + ["twomic.bands=8", "twomic.mics=[0, 1, 2]"]]
+THREE = [CASES[0] + ["twomic.mics=[0, 1, 2]"], CASES[3] + ["twomic.mics=[0, 1, 2]"]]
 
 
 def settings(case):
     return load_settings(SMALL + case)
 
 
-def audio(n=6000, seed=0):
-    return torch.randn(2, n, generator=torch.Generator().manual_seed(seed)) * 0.05
+def audio(n=6000, seed=0, mics=2):
+    return torch.randn(mics, n, generator=torch.Generator().manual_seed(seed)) * 0.05
 
 
 def first_microphone_is_the_projects_input():
@@ -45,9 +47,14 @@ def first_microphone_is_the_projects_input():
         cfg = settings(case)
         spec, x = features(audio(), cfg)
         spec0, x0 = pipeline.features(audio()[0], cfg)
-        alone = features(audio()[:1], settings(case + ["twomic.mics=1"]))[1]
+        alone = features(audio()[:1], settings(case + ["twomic.mics=[0]"]))[1]
         ok &= (torch.equal(x[..., :x0.shape[-1]], x0) and torch.equal(spec, spec0) and torch.equal(alone, x0)
                and x.shape[-1] == n_inputs(cfg) == x0.shape[-1] + 3 * 65)
+    for case in THREE:  # a third one is told about like the second
+        cfg, wavs = settings(case), audio(mics=3)
+        x = features(wavs, cfg)[1]
+        two, other = (features(wavs[[0, m]], settings(case + ["twomic.mics=[0, 1]"]))[1] for m in (1, 2))
+        ok &= x.shape[-1] == n_inputs(cfg) and torch.equal(x, torch.cat([two, other[..., -3 * 65:]], dim=-1))
     return ok
 
 
@@ -75,18 +82,19 @@ def bands_cover_every_bin_once():
 
 def merged_bands_hold_the_power_and_the_direction():
     """What reaches the network, against the same worked out from the spectra."""
-    ok, wavs = True, audio()
+    ok = True
     for case in MERGED:
         cfg = settings(case)
+        wavs = audio(mics=len(cfg["twomic"]["mics"]))
         x = features(wavs, cfg)[1]
         got = make_model(cfg).merge(x)
         n_fft, stft = cfg["stft"]["n_fft"], cfg["stft"]
-        first, second = (pipeline.analysis(w, n_fft, stft).T for w in wavs)
+        first, *others = (pipeline.analysis(w, n_fft, stft).T for w in wavs)
         bands = band_matrix(65, cfg["twomic"]["bands"], 16000)
         level = torch.log1p((first.abs() ** 2 @ bands).sqrt())
         parts = [x[..., :130]] if cfg["model"]["output"] == "complex_mask" else []
         parts += [level, torch.log1p((pipeline.long_mag(wavs[0], cfg) ** 2 @ bands).sqrt())]
-        if cfg["twomic"]["mics"] == 2:
+        for second in others:
             cross = (second * first.conj()) @ band_matrix(65, cfg["twomic"]["direction_bands"], 16000).to(first.dtype)
             parts += [cross.real / cross.abs(), cross.imag / cross.abs()]
         want = torch.cat(parts, dim=-1)
@@ -94,35 +102,85 @@ def merged_bands_hold_the_power_and_the_direction():
     return bool(ok)
 
 
-def crops_equal_whole_clips():
+def batches_are_pieces_of_scenes():
+    """The same moment of every microphone, the clean speech and the target; and clean speech put in reaches all."""
+    cfg = settings(CASES[0] + ["twomic.mics=[0, 2]"])
+    clock = np.arange(16000, dtype="int16")
+    scenes = with_target([(np.stack([clock, -clock, clock + 5], 1), clock)] * 4, cfg | {
+        "twomic": cfg["twomic"] | {"target": "clean"}})
+    noisy, clean, target = batch_of(scenes, 4000, "cpu")
+    swapped = swap_in_clean(noisy, clean + 1, 1.0)
+    return (noisy.shape == (4, 2, 4000) and torch.equal(noisy[:, 0], clean) and torch.equal(clean, target)
+            and torch.allclose(noisy[:, 1] - noisy[:, 0], torch.tensor(5 / 32768)) and len(set(clean[:, 0].tolist())) > 1
+            and torch.equal(swapped, (clean + 1)[:, None].expand(-1, 2, -1))
+            and torch.equal(swap_in_clean(noisy, clean, 0.0), noisy))
+
+
+def loss_prefers_the_target():
+    """Both terms fall when the output is the target, and reach the weights."""
     ok = True
-    scenes = [(torch.randint(-3000, 3000, (n, 2)).numpy() / 32768, torch.randint(-3000, 3000, (n,)).numpy() / 32768)
-              for n in (6000, 4000, 9000)]
-    scenes = [(n.astype("float32"), c.astype("float32")) for n, c in scenes]
+    speech = torch.from_numpy(voice()).float()
+    noisy = torch.stack([speech, speech]) + 0.1 * audio(len(speech), 3)
+    for case in (CASES[1], CASES[3]):
+        cfg = settings(case)
+        model, criterion = make_model(cfg), Loss(cfg, "cpu")
+        near, terms = criterion(model, noisy[None], enhance(model, noisy, cfg).detach()[None])
+        far, _ = criterion(model, noisy[None], audio(len(speech), 4)[:1])
+        far.backward()
+        ok &= (near < 0.05 * far and terms["estoi"] > 0.99
+               and all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters()))
+    return bool(ok)
+
+
+def output_splits_into_speech_and_noise():
+    ok = True
     for case in CASES + MERGED:
         cfg = settings(case)
-        model = make_model(cfg).eval()
-        history = model.context - 1
-        waves = stack_scenes(scenes, cfg, torch.device("cpu"))
-        clips, firsts = epoch_crops(waves[0].frames, 10)
-        x, y = crop_batch(waves, clips, firsts, 10, history, cfg, torch.device("cpu"))
+        model, wavs = make_model(cfg).eval(), audio(mics=len(cfg["twomic"]["mics"]))
         with torch.no_grad():
-            pred = model.forward_valid(x)
-            for b, (i, f) in enumerate(zip(clips.tolist(), firsts.tolist())):
-                noisy, clean = (torch.from_numpy(w) for w in scenes[i])
-                whole = model(features(noisy.T, cfg)[1])[f:f + 10]
-                target = pipeline.target_frames(pipeline.analysis(clean, cfg["stft"]["n_fft"], cfg["stft"]), cfg)
-                ok &= (pred[b] - whole).abs().max() < 1e-3 and (y[b] - target[f:f + 10]).abs().max() < 1e-4
-    return bool(ok)
+            speech, noise = split_output(model, wavs, audio(seed=2)[0], cfg)
+            ok &= (speech + noise - enhance(model, wavs, cfg)).abs().max().item() < 1e-5
+    return ok
+
+
+def voice(seconds=2.0, sr=16000):
+    """A tone with pauses, loud and quiet in turn."""
+    t = np.arange(int(seconds * sr)) / sr
+    return sum(np.sin(2 * np.pi * 150 * k * t) / k for k in range(1, 20)) * 0.05 * (
+        np.sin(2 * np.pi * 2 * t) > -0.5) * np.where(np.sin(2 * np.pi * 0.5 * t) > 0, 1, 0.2)
+
+
+def target_is_a_mastered_voice():
+    """Bands add up; loud and quiet come closer; the top band is held back when
+    it sticks out; the level stays; and gains only follow the past."""
+    cfg, sr = load_settings(), 16000
+    wav = voice()
+    whole = np.allclose(band_split(wav[None], cfg["target"]["edges"], sr).sum(1)[0], wav, atol=1e-9)
+    out = processed(wav[None], cfg)[0]
+    loud, quiet = slice(2000, 14000), slice(18000, 30000)
+    rms = lambda x: np.sqrt((x ** 2).mean())  # noqa: E731
+    out2 = processed(wav[None], cfg | {"target": cfg["target"] | {"ratio": 4.0}})[0]
+    closer = rms(out[loud]) / rms(out[quiet]) < 0.85 * rms(wav[loud]) / rms(wav[quiet]) and (
+        rms(out2[loud]) / rms(out2[quiet]) < 0.8 * rms(out[loud]) / rms(out[quiet]))
+    level = abs(np.log10(rms(out) / rms(wav))) < 0.15
+    hiss = np.random.default_rng(0).normal(size=sr)
+    f = np.fft.rfftfreq(sr, 1 / sr)
+    sharp = 0.2 * np.fft.irfft(np.fft.rfft(hiss) * (f > 5000))
+    with_s = np.concatenate([wav[:sr], sharp])[None]
+    off = cfg | {"target": cfg["target"] | {"deess_ratio": 1.0}}
+    held = [rms(processed(with_s, c)[0][sr + 2000:]) / rms(processed(with_s, c)[0][2000:sr]) for c in (cfg, off)]
+    raw = cfg | {"target": cfg["target"] | {"ratio": 1.0, "deess_ratio": 1.0}}
+    same = np.allclose(processed(wav[None], raw)[0], wav, atol=1e-4)
+    return whole and closer and level and held[0] < 0.7 * held[1] and same
 
 
 def later_sound_changes_nothing():
     ok = True
     for case in CASES + MERGED:
         cfg = settings(case)
-        model = make_model(cfg).eval()
-        a, b = audio(), audio()
-        b[:, 4000:] = audio(seed=1)[:, 4000:]
+        model, mics = make_model(cfg).eval(), len(cfg["twomic"]["mics"])
+        a, b = audio(mics=mics), audio(mics=mics)
+        b[:, 4000:] = audio(seed=1, mics=mics)[:, 4000:]
         with torch.no_grad():
             out_a, out_b = enhance(model, a, cfg), enhance(model, b, cfg)
         same = 4000 - cfg["stft"]["n_fft"]  # a sample is final once its last frame, n_fft later, is in
@@ -134,19 +192,19 @@ def checkpoints_come_back():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
         for case in CASES + MERGED:
-            cfg = settings(case + ["scene.spacing=0.02"])
+            cfg = settings(case + ["scene.places=[0, 0.01, 0.02]"])
             model = make_model(cfg).eval()
             save_checkpoint(model, cfg, Path(tmp) / "m.pt")
             loaded, stored = load_checkpoint(Path(tmp) / "m.pt", load_settings(), "cpu")
             with torch.no_grad():
-                ok &= torch.equal(enhance(model, audio(), cfg), enhance(loaded.eval(), audio(), stored))
-            ok &= stored["scene"]["spacing"] == 0.02
+                ok &= torch.equal(enhance(model, audio(mics=3), cfg), enhance(loaded.eval(), audio(mics=3), stored))
+            ok &= stored["scene"]["places"] == [0, 0.01, 0.02]
     return ok
 
 
 def one_microphone_model_is_a_normal_model():
     """Trained with twomic.mics = 1, it runs in the project (evaluate.py, the exporter) as any other."""
-    cfg = settings(CASES[2] + ["twomic.mics=1"])
+    cfg = settings(CASES[2] + ["twomic.mics=[0]"])
     model = make_model(cfg).eval()
     with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
         path = Path(tmp) / "m.pt"
@@ -156,7 +214,7 @@ def one_microphone_model_is_a_normal_model():
         # and one of the project's own can be compared with
         mono_model.save_checkpoint(normal, stored, path)
         loaded, own = load_checkpoint(path, load_settings(), "cpu")
-        return same and own["twomic"]["mics"] == 1 and torch.equal(
+        return same and own["twomic"]["mics"] == [0] and torch.equal(
             enhance(loaded.eval(), audio(), own), enhance(model, audio()[:1], cfg))
 
 
@@ -176,14 +234,16 @@ def last_epoch_and_older_files():
                 saver.finish(model, cfg, Path(tmp) / "model.pt", 2, losses[-1])
             loaded, stored = load_checkpoint(Path(tmp) / "model.pt", load_settings(), "cpu")
             info = mono_model.checkpoint_info(Path(tmp) / "model.pt")
-            ok &= (stored["twomic"]["mics"] == 2 and info == {"epoch": 2, "val_loss": losses[-1]}
+            ok &= (stored["twomic"]["mics"] == [0, 2] and info == {"epoch": 2, "val_loss": losses[-1]}
                    and (Path(tmp) / "best.pt").samefile(Path(tmp) / "model.pt") == kept
                    and all(torch.equal(a, b) for a, b in zip(loaded.state_dict().values(), model.state_dict().values())))
         old = torch.load(Path(tmp) / "model.pt", weights_only=True)
-        del old["info"], old["config"]["data"]
+        del old["info"], old["config"]["data"], old["config"]["scene"]["places"], old["config"]["twomic"]["target"]
+        old["config"]["twomic"]["mics"], old["config"]["scene"]["spacing"] = 2, 0.0107
         torch.save(old, Path(tmp) / "old.pt")
-        loaded, _ = load_checkpoint(Path(tmp) / "old.pt", load_settings(), "cpu")
-        return ok and torch.equal(enhance(loaded.eval(), audio(), cfg), enhance(model.eval(), audio(), cfg))
+        loaded, stored = load_checkpoint(Path(tmp) / "old.pt", load_settings(), "cpu")
+        return ok and stored["scene"]["places"] == [0.0, 0.0107] and stored["twomic"]["mics"] == [0, 1] and torch.equal(
+            enhance(loaded.eval(), audio(), cfg), enhance(model.eval(), audio(), cfg))
 
 
 def refused(case, *words):
@@ -199,7 +259,10 @@ CHECKS = {
     "input: phase difference is the arrival time's": phase_difference_is_the_delay,
     "bands: every bin in one, narrower at low frequencies": bands_cover_every_bin_once,
     "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
-    "training crops equal whole clips": crops_equal_whole_clips,
+    "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
+    "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
+    "output splits into speech and noise": output_splits_into_speech_and_noise,
+    "target: compressed, de-essed, same level": target_is_a_mastered_voice,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,
     "checkpoint: last epoch, best epoch, older files": last_epoch_and_older_files,
@@ -210,7 +273,7 @@ CHECKS = {
         ["twomic.bands=8", "twomic.direction_bands=0"], "twomic.direction_bands"),
     "refused: bands without the level input": lambda: refused(
         MERGED[1] + ["model.mag_input=false"], "model.mag_input"),
-    "refused: 3 microphones": lambda: refused(["twomic.mics=3"], "twomic.mics"),
+    "refused: first microphone left out": lambda: refused(["twomic.mics=[1, 2]"], "twomic.mics"),
 }
 
 

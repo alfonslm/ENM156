@@ -1,5 +1,5 @@
 """
-The project's networks with a wider first layer for the second microphone, and
+The project's networks with a wider first layer for the other microphones, and
 their checkpoints. With twomic.bands the network sees the levels and the
 direction merged into a few bands, narrow at low frequencies and wide at high
 ones, instead of every STFT bin; the frames twomic/inputs.py makes and the
@@ -27,8 +27,8 @@ def band_matrix(n_freq, bands, sr):
 class MergedBands(nn.Module):
     """A network behind a merge of its input frames. A band's level is the
     log1p of the root of its bins' summed power, and its direction the phase of
-    their summed cross-spectrum, so loud bins count most. The second
-    microphone's levels are left out. A complex mask's noisy spectrum, which
+    their summed cross-spectrum, so loud bins count most. The other
+    microphones' levels are left out. A complex mask's noisy spectrum, which
     the output needs bin by bin, is passed on as it is."""
 
     def __init__(self, cfg, build):
@@ -38,10 +38,10 @@ class MergedBands(nn.Module):
         self.levels = 2 if cfg["stft"]["long_factor"] else 1
         self.register_buffer("bands", band_matrix(self.n_freq, own["bands"], sr), persistent=False)
         size = self.spectrum + self.levels * self.bands.shape[1]
-        two = own["mics"] == 2
-        self.register_buffer("direction_bands", band_matrix(self.n_freq, own["direction_bands"], sr) if two else None,
+        others = len(own["mics"]) - 1
+        self.register_buffer("direction_bands", band_matrix(self.n_freq, own["direction_bands"], sr) if others else None,
                              persistent=False)
-        size += 2 * self.direction_bands.shape[1] if two else 0
+        size += 2 * others * self.direction_bands.shape[1] if others else 0
         self.model = build(size)
         self.context = self.model.context
 
@@ -50,9 +50,9 @@ class MergedBands(nn.Module):
         parts = x.split(self.n_freq, dim=-1)
         mags = [torch.expm1(part) for part in parts[:self.levels]]
         out = [spectrum] + [torch.log1p((mag ** 2 @ self.bands).sqrt()) for mag in mags]
-        if self.direction_bands is not None:
-            second, cos, sin = parts[self.levels:]
-            weight = mags[0] * torch.expm1(second)
+        for m in range(self.levels, len(parts), 3):
+            level, cos, sin = parts[m:m + 3]
+            weight = mags[0] * torch.expm1(level)
             real, imag = weight * cos @ self.direction_bands, weight * sin @ self.direction_bands
             size = torch.sqrt(real ** 2 + imag ** 2).clamp(min=1e-12)
             out += [real / size, imag / size]
@@ -67,24 +67,24 @@ class MergedBands(nn.Module):
 
 def check_bands(cfg):
     own = cfg["twomic"]
-    if own["mics"] == 2 and own["direction_bands"] < 1:
+    if len(own["mics"]) > 1 and own["direction_bands"] < 1:
         raise SystemExit("twomic.bands needs twomic.direction_bands above 0, to compare the microphones by")
     if pipeline.is_complex(cfg) and not cfg["model"]["mag_input"]:
         raise SystemExit("twomic.bands merges the level input, so it needs model.mag_input = true")
 
 
 def make_model(cfg):
-    mics, kind = cfg["twomic"]["mics"], cfg["model"]["type"]
-    if mics not in (1, 2):
-        raise SystemExit(f"twomic.mics must be 1 or 2, got {mics!r}")
+    kind, mics = cfg["model"]["type"], cfg["twomic"]["mics"]
+    if not mics or mics[0] != 0 or len(set(mics)) < len(mics) or min(mics) < 0:
+        raise SystemExit(f"twomic.mics must be different microphones, the first of them 0, got {mics!r}")
     if kind == "snn":
         raise SystemExit('model.type = "snn" is trained with train_pesq.py, on one microphone')
     if cfg["model"]["filterbank"]:
-        raise SystemExit("model.filterbank has no phase to compare two microphones by; it must be empty here")
+        raise SystemExit("model.filterbank has no phase to compare microphones by; it must be empty here")
     if cfg["twomic"]["bands"]:
         check_bands(cfg)
         return MergedBands(cfg, lambda size: with_inputs(size, cfg))
-    return mono.make_model(cfg) if mics == 1 else with_inputs(n_inputs(cfg), cfg)
+    return mono.make_model(cfg) if len(mics) == 1 else with_inputs(n_inputs(cfg), cfg)
 
 
 def with_inputs(size, cfg):
@@ -103,17 +103,18 @@ def describe(cfg):
         model = make_model(cfg)
         size = model.merge(torch.zeros(1, n_inputs(cfg))).shape[-1]
         one = f"{size} inputs merged into bands: {one}"
-    elif own["mics"] == 2:
+    elif len(own["mics"]) > 1:
         one = f"{n_inputs(cfg)} inputs: {one}"
-    if own["mics"] == 1:
+    if len(own["mics"]) == 1:
         return f"one microphone: {one}"
-    return f"two microphones {cfg['scene']['spacing'] * 1000:.1f} mm apart, {one}"
+    at = [cfg["scene"]["places"][m] * 1000 for m in own["mics"]]
+    return f"{len(at)} microphones at {', '.join(f'{mm:g}' for mm in at)} mm, {one}"
 
 
 def save_checkpoint(model, cfg, path, **info):
     """As the project's, plus the microphones and the scenes the model was trained for."""
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {
-        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands")},
+        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target")},
         "data": {"sample_rate": cfg["data"]["sample_rate"]}}
     mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 
@@ -123,12 +124,15 @@ def load_checkpoint(path, cfg, device):
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "twomic" not in checkpoint.get("config", {}):
-        cfg["twomic"]["mics"] = 1
+        cfg["twomic"]["mics"] = [0]
         return mono.load_checkpoint(path, cfg, device, checkpoint=checkpoint)
     stored = mono.stored_defaults(checkpoint["config"])
     trained_at = stored.pop("data", {}).get("sample_rate", cfg["data"]["sample_rate"])
     if trained_at != cfg["data"]["sample_rate"]:
         raise SystemExit(f"{path} was trained at {trained_at} Hz, configured {cfg['data']['sample_rate']} Hz")
+    if isinstance(stored["twomic"]["mics"], int):  # saved when it was how many, with one spacing
+        stored["twomic"]["mics"] = list(range(stored["twomic"]["mics"]))
+        stored["scene"]["places"] = [0.0, stored["scene"].pop("spacing")]
     merge(cfg, stored)
     model = make_model(cfg)
     model.load_state_dict(checkpoint["state_dict"])

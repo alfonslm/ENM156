@@ -1,5 +1,5 @@
 """
-Simulated recordings of two microphones: a talker roughly in front, noise
+Simulated recordings of a few microphones in a line: a talker roughly in front, noise
 sources around the room, background noise from every direction, and the
 room's echoes. The microphones are close together, so what tells directions
 apart is mostly arrival times of a fraction of a sample: those are kept
@@ -7,7 +7,7 @@ exact (windowed sinc, or a phase shift).
 
 Echoes: the first EARLY seconds by the image method (each wall is a mirror,
 Allen & Berkley 1979), then a tail of decaying noise that is as alike at the
-two microphones as sound from every direction is.
+microphones as sound from every direction is.
 """
 import numpy as np
 from scipy.signal import fftconvolve
@@ -72,18 +72,21 @@ def room_response(room, source, mics, rt60, sr, rng):
 
 def add_tail(h, mics, rt60, early, sr, rng):
     """Continues the responses from sample `early` on with decaying diffuse noise."""
-    noise = coherent_noise(np.linalg.norm(mics[1] - mics[0]), h.shape[1], sr, rng)
+    noise = coherent_noise(np.linalg.norm(mics - mics[0], axis=1), h.shape[1], sr, rng)
     decay = 10 ** (-3 * np.arange(h.shape[1]) / (rt60 * sr))
     join = slice(early - round(0.015 * sr), early)  # where both parts must have the same energy
     level = np.sqrt((h[:, join] ** 2).mean() / (decay[join] ** 2).mean())
     h[:, early:] = (level * decay * noise)[:, early:]
 
 
-def coherent_noise(spacing, n, sr, rng):
-    """(2, n) white noise as alike at two points as a diffuse field makes it: sinc(2 f d / c)."""
-    alike = np.sinc(2 * np.fft.rfftfreq(n, 1 / sr) * spacing / C)
-    a, b = np.fft.rfft(rng.normal(size=(2, n)))
-    return np.stack([np.fft.irfft(a, n), np.fft.irfft(alike * a + np.sqrt(1 - alike ** 2) * b, n)])
+def coherent_noise(places, n, sr, rng):
+    """(len(places), n) white noise as alike at any two points on a line (m) as
+    a diffuse field makes it: sinc(2 f d / c)."""
+    apart = abs(np.subtract.outer(places, places))
+    alike = np.sinc(2 * np.fft.rfftfreq(n, 1 / sr)[:, None, None] * apart / C)
+    mix = np.linalg.cholesky(alike + 1e-9 * np.eye(len(places)))  # at 0 Hz all are the same
+    own = np.fft.rfft(rng.normal(size=(len(places), n)))
+    return np.fft.irfft(np.einsum("fij,jf->if", mix, own), n)
 
 
 # ---------------------------------------------------------------- noise
@@ -112,14 +115,15 @@ def on_sphere(n, rng):
     return v / np.linalg.norm(v, axis=1, keepdims=True)
 
 
-def diffuse(pool, name, length, spacing, axis, directions, sr, rng):
-    """(2, length): different parts of one recording from random directions all
-    around at once. axis points from microphone 1 to microphone 0."""
+def diffuse(pool, name, length, behind, axis, directions, sr, rng):
+    """(len(behind), length): different parts of one recording from random
+    directions all around at once. The microphones are `behind` m behind
+    microphone 0, which axis points towards from the others."""
     omega = 2 * np.pi * np.fft.rfftfreq(length, 1 / sr)
-    total = np.zeros((2, len(omega)), complex)
+    total = np.zeros((len(behind), len(omega)), complex)
     for towards in on_sphere(directions, rng):  # unit vector to where the sound comes from
         part = np.fft.rfft(pool.piece(name, length, rng))
-        total += part, part * np.exp(-1j * omega * spacing * (towards @ axis) / C)
+        total += part * np.exp(-1j * np.outer(behind, omega) * (towards @ axis) / C)
     return np.fft.irfft(total, length)
 
 
@@ -138,8 +142,16 @@ def place(room, margin, rng):
     return rng.uniform(margin, room - margin)
 
 
+def behind(s):
+    """m each microphone is behind microphone 0."""
+    places = np.array(s["places"])
+    if len(places) < 2 or places[0] != 0:
+        raise SystemExit(f"scene.places must start with 0, microphone 0, and hold at least two, got {s['places']}")
+    return places
+
+
 def talker_and_mics(room, s, rng):
-    """Positions of the talker and both microphones, all inside the room."""
+    """Positions of the talker and the microphones, all inside the room."""
     while True:
         heading = rng.uniform(0, 2 * np.pi)
         axis = np.array([np.cos(heading), np.sin(heading), 0.0])
@@ -147,7 +159,7 @@ def talker_and_mics(room, s, rng):
         distance = rng.uniform(*s["talker_distance"])
         talker = mic + distance * in_front(axis, s["talker_angle"], rng)
         if np.all((talker > 0.2) & (talker < room - 0.2)):
-            return talker, np.stack([mic, mic - s["spacing"] * axis]), axis, distance
+            return talker, mic - behind(s)[:, None] * axis, axis, distance
 
 
 def rms(x):
@@ -155,19 +167,19 @@ def rms(x):
 
 
 def played(wav, response):
-    """(2, len(wav)): the sound arriving at both microphones."""
+    """(microphones, len(wav)): the sound arriving at each."""
     return fftconvolve(wav[None], response, axes=1)[:, :len(wav)]
 
 
 def imperfect(wav, gain_db, phase_deg):
-    """The second microphone's level and phase error."""
+    """A microphone's level and phase error against microphone 0."""
     turn = 10 ** (gain_db / 20) * np.exp(1j * np.deg2rad(phase_deg))
     return np.fft.irfft(np.fft.rfft(wav) * turn, len(wav))
 
 
 def make_scene(speech, pool, cfg, rng):
     """One scene around a mono speech clip. Returns the microphones' signals
-    (samples, 2), the clean talker at microphone 0 with its echoes (what a
+    (samples, microphones), the clean talker at microphone 0 with its echoes (what a
     model should give: it removes noise, not the room), and what was drawn."""
     s, sr, length = cfg["scene"], cfg["data"]["sample_rate"], len(speech)
     room = rng.uniform(s["room_min"], s["room_max"])
@@ -177,7 +189,7 @@ def make_scene(speech, pool, cfg, rng):
     voice *= 10 ** (s["speech_level"] / 20) / np.sqrt(active_power(voice[0], sr))
 
     kind = pool.pick(length, rng)
-    around = diffuse(pool, kind, length, s["spacing"], axis, s["directions"], sr, rng)
+    around = diffuse(pool, kind, length, behind(s), axis, s["directions"], sr, rng)
     noise, kinds = around / rms(around[0]), [kind]
     for _ in range(rng.integers(s["point_noises"][0], s["point_noises"][1] + 1)):
         kind = pool.pick(length, rng)
@@ -187,12 +199,13 @@ def make_scene(speech, pool, cfg, rng):
     snr = rng.uniform(*s["snr"])
     noise *= np.sqrt(active_power(voice[0], sr)) / rms(noise[0]) * 10 ** (-snr / 20)
 
-    gain_db, phase_deg = rng.normal(0, s["mic_gain_db"]), rng.normal(0, s["mic_phase_deg"])
-    heard = voice + noise
-    heard[1] = imperfect(heard[1], gain_db, phase_deg)
+    heard, gains_db = voice + noise, []
+    for other in range(1, len(heard)):
+        gains_db.append(rng.normal(0, s["mic_gain_db"]))
+        heard[other] = imperfect(heard[other], gains_db[-1], rng.normal(0, s["mic_phase_deg"]))
     heard += rng.normal(0, 10 ** (s["self_noise_db"] / 20), heard.shape)
     clean = voice[0]
     down = min(1.0, 0.99 / abs(heard).max())  # turned down if it would clip, as make_mixtures does
     info = {"snr": snr, "rt60": rt60, "distance": distance, "noise": ",".join(kinds),
-            "mic_gain_db": gain_db, "gain": down}
+            "mic_gain_db": ",".join(f"{g:.3f}" for g in gains_db), "gain": down}
     return (heard * down).T, clean * down, info

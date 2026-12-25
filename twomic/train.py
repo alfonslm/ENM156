@@ -1,39 +1,50 @@
 """
-Trains a denoiser on scenes recorded by two microphones (made by
-twomic/make_scenes.py). The two-microphone counterpart of src/train.py: the same
-networks, loss, schedule and [train] settings, with twomic/inputs.py's input.
-twomic.mics = 1 trains on the first microphone only, to compare with.
+Trains a denoiser on scenes recorded by a few microphones (made by
+twomic/make_scenes.py). Like src/train_pesq.py each batch is a piece of
+pesq.crop_seconds of pesq.batch_size scenes, and [train] sets the rest; the
+loss is twomic's own: how much of the speech is understood (ESTOI), and the
+frames' distance to twomic.target. twomic.mics = [0] trains on the first
+microphone only, to compare with.
 
-  .venv/bin/python -m twomic.train --set twomic.scenes_dir=/path/to/scenes --set model.output=mask
-  .venv/bin/python -m twomic.train --set twomic.mics=1 --set twomic.output_dir=runs/onemic ...
+  .venv/bin/python -m twomic.train --set twomic.scenes_dir=/path/to/scenes
+  .venv/bin/python -m twomic.train --set twomic.mics=[0] --set twomic.output_dir=runs/onemic ...
 
-train.clean_share and the sample clips of src/train.py aren't used.
+The sample clips of src/train_pesq.py aren't made.
 """
 import argparse
+import random
 
+import numpy as np
 import torch
 
 from denoiser.config import (add_config_args, describe_device, get_device, log_output, print_config,
                              resolve_path)
-from denoiser.data import epoch_crops, gather_segments, load_pairs, release_freed_memory, stack_waves
+from denoiser.data import load_pairs, release_freed_memory
+from denoiser.features import analysis
 from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make_optimizer
-from denoiser.pipeline import loss_fn
+from denoiser.pipeline import loss_fn, target_frames
 
-from .inputs import segment_frames
+from .inputs import run_model
 from .model import CheckpointSaver, describe, load_checkpoint, make_model
 from .settings import load_settings
+from .target import training_target
+
+TARGETS = ("clean", "processed")
 
 
 def load_scenes(cfg, split, max_scenes):
-    """[(microphones (samples, 2), clean (samples,))] as int16, from twomic.scenes_dir."""
-    folder = resolve_path(cfg["twomic"]["scenes_dir"])
+    """[(microphones (samples, mics), clean (samples,))] as int16, from twomic.scenes_dir."""
+    folder, wanted = resolve_path(cfg["twomic"]["scenes_dir"]), cfg["twomic"]["mics"]
     files = sorted(folder.glob(f"{split}-*.parquet"))
     if not files:
         raise SystemExit(f"No {split}-*.parquet files in {folder}: make some with twomic/make_scenes.py "
                          "and set twomic.scenes_dir")
     scenes = list(load_pairs(files, max_scenes, cfg["data"]["sample_rate"], dtype="int16"))
-    if scenes[0][0].ndim != 2 or scenes[0][0].shape[1] != 2:
+    if scenes[0][0].ndim != 2:
         raise SystemExit(f"{folder} holds one-microphone recordings; twomic needs those of twomic/make_scenes.py")
+    if scenes[0][0].shape[1] <= max(wanted):
+        raise SystemExit(f"{folder} was recorded with {scenes[0][0].shape[1]} microphones, numbered from 0; "
+                         f"twomic.mics is {wanted}")
     return scenes
 
 
@@ -41,29 +52,67 @@ def as_float(wav):
     return wav.astype("float32") / 32768 if wav.dtype == "int16" else wav
 
 
-def stack_scenes(scenes, cfg, device):
-    """One data.Waves per microphone the model uses."""
-    waves = [stack_waves(((as_float(noisy[:, m]), as_float(clean)) for noisy, clean in scenes), cfg, device)
-             for m in range(cfg["twomic"]["mics"])]
-    return [w._replace(clean=waves[0].clean) for w in waves]
+def to_int16(wav):
+    return (wav * 32768).round().clip(-32768, 32767).astype("int16")
 
 
-def crop_batch(waves, clips, first, crop, history, cfg, device):
-    """src/train.py's crop_batch for a Waves per microphone."""
-    start = first - history
-    segments = [gather_segments(w, clips, start, history + crop, cfg, device) for w in waves]
-    x, y = segment_frames([noisy for noisy, _ in segments], segments[0][1], start, cfg)
-    return x, y[:, history:]
+def with_target(scenes, cfg):
+    """[(microphones the model uses (mics, samples), clean, twomic.target)] as int16."""
+    if cfg["twomic"]["target"] not in TARGETS:
+        raise SystemExit(f"twomic.target must be one of {TARGETS}, got {cfg['twomic']['target']!r}")
+    mics = cfg["twomic"]["mics"]
+    noisy = [n[:, mics].T.copy() for n, _ in scenes]
+    if cfg["twomic"]["target"] == "clean":
+        return [(n, c, c) for n, (_, c) in zip(noisy, scenes)]
+    targets = training_target([as_float(c) for _, c in scenes], cfg)
+    return [(n, c, to_int16(t)) for n, (_, c), t in zip(noisy, scenes, targets)]
 
 
-def evaluate_loss(model, waves, cfg, device):
-    """Mean loss over all frames, one whole scene at a time."""
-    total, zero, frames = 0.0, torch.zeros(1, dtype=torch.long), waves[0].frames
+def batch_of(scenes, crop, device):
+    """Pieces of `crop` samples from random places: (B, mics, crop), (B, crop) and (B, crop)."""
+    starts = [random.randrange(n.shape[1] - crop + 1) for n, _, _ in scenes]
+    pieces = [(n[:, s:s + crop], c[s:s + crop], t[s:s + crop]) for s, (n, c, t) in zip(starts, scenes)]
+    return tuple(torch.from_numpy(as_float(np.stack(part))).to(device) for part in zip(*pieces))
+
+
+def swap_in_clean(noisy, clean, share):
+    """data.swap_in_clean for several microphones: all of them get the same
+    clean speech."""
+    if share <= 0:
+        return noisy
+    swap = torch.rand(len(noisy), device=noisy.device) < share
+    return torch.where(swap[:, None, None], clean[:, None], noisy)
+
+
+class Loss:
+    """twomic's loss on a batch, and its terms for the log."""
+
+    def __init__(self, cfg, device):
+        self.cfg, self.own, self.estoi = cfg, cfg["twomic"], None
+        if not (self.own["clarity_weight"] or self.own["frame_weight"]):
+            raise SystemExit("twomic.clarity_weight and twomic.frame_weight are both 0: nothing to train on")
+        if self.own["clarity_weight"]:
+            from torch_stoi import NegSTOILoss
+            self.estoi = NegSTOILoss(sample_rate=cfg["data"]["sample_rate"], extended=True).to(device)
+
+    def __call__(self, model, noisy, target):
+        est, pred, x = run_model(model, noisy, self.cfg)
+        stft, own = self.cfg["stft"], self.own
+        terms = {"frames": loss_fn(pred, x, target_frames(analysis(target, stft["n_fft"], stft), self.cfg), self.cfg)}
+        total = own["frame_weight"] * terms["frames"] / own["frame_scale"]
+        if self.estoi is not None:
+            terms["estoi"] = -self.estoi(est, target).mean()
+            total = total + own["clarity_weight"] * (1 - terms["estoi"]) / own["clarity_scale"]
+        return total, terms
+
+
+def validate(model, scenes, criterion, device):
+    """Mean loss over whole scenes, one at a time."""
+    total = 0.0
     with torch.no_grad():
-        for i, n in enumerate(frames.tolist()):
-            x, y = crop_batch(waves, torch.tensor([i]), zero, n, 0, cfg, device)
-            total += loss_fn(model(x), x, y, cfg).item() * n
-    return total / int(frames.sum())
+        for noisy, _, target in scenes:
+            total += criterion(model, *(torch.from_numpy(as_float(w))[None].to(device) for w in (noisy, target)))[0].item()
+    return total / len(scenes)
 
 
 def train(cfg):
@@ -72,49 +121,57 @@ def train(cfg):
     out_dir.mkdir(parents=True, exist_ok=True)
     log_output(out_dir / "log.txt", tr["init_from"])
     if tr["seed"] >= 0:
+        random.seed(tr["seed"])
         torch.manual_seed(tr["seed"])
-    device, audio_device = get_device(cfg), get_device(cfg, "audio_device")
+    device = get_device(cfg)
     print(f"Using device: {describe_device(device)}")
     if tr["init_from"]:
         model, cfg = load_checkpoint(resolve_path(tr["init_from"]), cfg, device)
     else:
         model = make_model(cfg).to(device)
-    print_config(cfg, ("twomic", "scene", "stft", "model", "train"))
+    print_config(cfg, ("twomic", "target", "scene", "stft", "model", "tcn", "train", "pesq"))
     print(describe(cfg))
-    waves, val = (stack_scenes(load_scenes(cfg, split, tr[f"max_{split}"]), cfg, audio_device)
-                  for split in ("train", "val"))
+    scenes, val = (with_target(load_scenes(cfg, split, tr[f"max_{split}"]), cfg) for split in ("train", "val"))
     release_freed_memory()
-    frames, crop, history = waves[0].frames, tr["crop_frames"], model.context - 1
-    print(f"  train: {len(frames)} scenes, {int(frames.sum())} frames   val: {len(val[0].frames)} scenes\n"
+    crop, size = round(cfg["pesq"]["crop_seconds"] * cfg["data"]["sample_rate"]), cfg["pesq"]["batch_size"]
+    scenes = [s for s in scenes if s[0].shape[1] >= crop]
+    if len(scenes) < size:
+        raise SystemExit(f"{len(scenes)} training scenes of at least pesq.crop_seconds don't fill a batch of {size}")
+    print(f"  train: {len(scenes)} scenes   val: {len(val)} scenes\n"
           f"  {sum(p.numel() for p in model.parameters()) / 1e6:.2f} M parameters")
-    opt = make_optimizer(model, tr)
+    opt, criterion = make_optimizer(model, tr), Loss(cfg, device)
     saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False, metric="val_loss")
-    per_batch = max(1, tr["batch_size"] // crop)
-    schedule, step = LrSchedule(tr, -(-int((frames // crop).sum()) // per_batch)), 0
+    batches = range(0, len(scenes) - size + 1, size)
+    schedule, step = LrSchedule(tr, len(batches)), 0
     for epoch in range(1, tr["epochs"] + 1):
         model.train()
-        clips, firsts = epoch_crops(frames, crop)
-        total, grad_norms, skipped = 0.0, [], 0
-        for i in range(0, len(clips), per_batch):
-            c, f = clips[i:i + per_batch], firsts[i:i + per_batch]
-            x, y = crop_batch(waves, c, f, crop, history, cfg, device)
+        random.shuffle(scenes)
+        sums, grad_norms, skipped = {}, [], 0
+        for i in batches:
+            noisy, clean, target = batch_of(scenes[i:i + size], crop, device)
+            noisy = swap_in_clean(noisy, clean, tr["clean_share"])
             lr = schedule.set(opt, step)
             step += 1
             opt.zero_grad()
-            loss = loss_fn(model.forward_valid(x), x[:, history:], y, cfg)
+            loss, terms = criterion(model, noisy, target)
+            if not torch.isfinite(loss):
+                skipped += 1
+                continue
             loss.backward()
-            total += loss.item() * len(c)
             norm = clip_gradients(model, tr["grad_clip"])
-            if tr["grad_clip"] > 0 and not torch.isfinite(norm):  # clipping can't fix it: inf * 0 = nan
+            if not torch.isfinite(norm):
                 skipped += 1
                 continue
             grad_norms.append(norm)
             opt.step()
+            for name, value in {"train_loss": loss, **terms}.items():
+                sums[name] = sums.get(name, 0.0) + value.item()
         model.eval()
-        val_loss = evaluate_loss(model, val, cfg, device)
-        print(f"epoch {epoch:3d}  train_loss={total / len(clips):.5f}  val_loss={val_loss:.5f}  lr={lr:.1e}"
-              + describe_grad_norms(grad_norms, tr["grad_clip"])
-              + (f"  (skipped {skipped} non-finite batches)" if skipped else ""))
+        val_loss = validate(model, val, criterion, device)
+        done = max(1, len(batches) - skipped)
+        print(f"epoch {epoch:3d}  " + "  ".join(f"{name}={value / done:.5f}" for name, value in sums.items())
+              + f"  val_loss={val_loss:.5f}  lr={lr:.1e}" + describe_grad_norms(grad_norms, tr["grad_clip"])
+              + (f"  (skipped {skipped} non-finite batches)" if skipped else ""), flush=True)
         saver.epoch_done(model, cfg, epoch, val_loss)
     saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], val_loss)
 
