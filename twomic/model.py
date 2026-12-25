@@ -81,10 +81,13 @@ def make_model(cfg):
         raise SystemExit('model.type = "snn" is trained with train_pesq.py, on one microphone')
     if cfg["model"]["filterbank"]:
         raise SystemExit("model.filterbank has no phase to compare microphones by; it must be empty here")
+    if cfg["twomic"]["loop"] and cfg["twomic"]["bands"]:
+        raise SystemExit("twomic.loop doesn't work with twomic.bands")
     if cfg["twomic"]["bands"]:
         check_bands(cfg)
         return MergedBands(cfg, lambda size: with_inputs(size, cfg))
-    return mono.make_model(cfg) if len(mics) == 1 else with_inputs(n_inputs(cfg), cfg)
+    return mono.make_model(cfg) if len(mics) == 1 and not cfg["twomic"]["loop"] else (
+        with_inputs(n_inputs(cfg), cfg))
 
 
 def with_inputs(size, cfg):
@@ -103,8 +106,10 @@ def describe(cfg):
         model = make_model(cfg)
         size = model.merge(torch.zeros(1, n_inputs(cfg))).shape[-1]
         one = f"{size} inputs merged into bands: {one}"
-    elif len(own["mics"]) > 1:
+    elif len(own["mics"]) > 1 or own["loop"]:
         one = f"{n_inputs(cfg)} inputs: {one}"
+    if own["loop"]:
+        one = f"hears its own last frame, {one}"
     if len(own["mics"]) == 1:
         return f"one microphone: {one}"
     at = [cfg["scene"]["places"][m] * 1000 for m in own["mics"]]
@@ -114,7 +119,7 @@ def describe(cfg):
 def save_checkpoint(model, cfg, path, **info):
     """As the project's, plus the microphones and the scenes the model was trained for."""
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {
-        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target")},
+        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target", "loop")},
         "data": {"sample_rate": cfg["data"]["sample_rate"]}}
     mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 
@@ -130,6 +135,7 @@ def load_checkpoint(path, cfg, device):
     trained_at = stored.pop("data", {}).get("sample_rate", cfg["data"]["sample_rate"])
     if trained_at != cfg["data"]["sample_rate"]:
         raise SystemExit(f"{path} was trained at {trained_at} Hz, configured {cfg['data']['sample_rate']} Hz")
+    stored["twomic"].setdefault("loop", False)  # saved before there was one
     if isinstance(stored["twomic"]["mics"], int):  # saved when it was how many, with one spacing
         stored["twomic"]["mics"] = list(range(stored["twomic"]["mics"]))
         stored["scene"]["places"] = [0.0, stored["scene"].pop("spacing")]

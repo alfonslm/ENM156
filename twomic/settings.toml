@@ -7,6 +7,9 @@ mics = [0, 2] # microphones the model listens to, by their place in scene.places
               # that one, the project's normal input, to compare with
 bands = 0 # merge the level inputs into about this many bands, narrow at low frequencies; 0 = every STFT bin
 direction_bands = 8 # with bands above 0: bands the microphones' time difference is merged into
+loop = false # true: the model also hears its own output of the frame before. Adds no delay
+loop_passes = 3 # training with loop: each batch goes through the model 1 to this many times, every time hearing the
+                # output of the time before; that is much faster than frame by frame, which is how it runs afterwards
 target = "processed" # what the model is trained towards: "clean", the talker as recorded, or "processed", that
                      # voice made easier to follow (see [target])
 clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off

@@ -68,6 +68,10 @@ trained speech recognizer (wav2vec 2.0, 360 MB, downloaded by torchaudio)
 writes down the target, and the output costs more the worse it fits those
 letters, most where it clearly says something else. It is used in training only
 and hears English only. Both are off by default.
+`--set twomic.loop=true` gives the model its own last output frame as one more
+input, which adds no delay. Training imitates that loop with a few passes over
+the whole clip (`twomic.loop_passes`); validation, scoring and denoising run it
+frame by frame, as it would live.
 The target (`twomic.target`) is the talker's voice made easier to follow, by a
 gentle compressor per frequency band and a de-esser (`[target]`), or the voice
 as recorded (`"clean"`).

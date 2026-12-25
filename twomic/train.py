@@ -34,6 +34,7 @@ from .target import training_target
 
 TARGETS = ("clean", "processed")
 AT_ONCE = 64  # scenes made into targets together
+VAL_AT_ONCE = 25  # validation scenes run through a loop together
 
 
 def load_scenes(cfg, split, max_scenes, only_used=False):
@@ -158,9 +159,16 @@ class Loss:
 
 
 def validate(model, scenes, criterion, device):
-    """Mean loss over whole scenes, one at a time."""
+    """Mean loss over whole scenes, one at a time; with twomic.loop many at a
+    time, since that runs frame by frame."""
     total = 0.0
     with torch.no_grad():
+        if criterion.own["loop"] and len({n.shape for n, _, _ in scenes}) == 1:
+            for i in range(0, len(scenes), VAL_AT_ONCE):
+                some = scenes[i:i + VAL_AT_ONCE]
+                noisy, target = (torch.from_numpy(as_float(np.stack(w))).to(device) for w in list(zip(*some))[::2])
+                total += criterion(model, noisy, target)[0].item() * len(some)
+            return total / len(scenes)
         for noisy, _, target in scenes:
             total += criterion(model, *(torch.from_numpy(as_float(w))[None].to(device) for w in (noisy, target)))[0].item()
     return total / len(scenes)
