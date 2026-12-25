@@ -47,7 +47,7 @@ class State:
 
     def __init__(self, folder):
         self.folder, self.about = folder, folder / "job.json"
-        self.slots = [folder / "state-a.zip", folder / "state-b.zip"]
+        self.slots, self.turn = [folder / "state-a.zip", folder / "state-b.zip"], None
 
     @staticmethod
     def epoch(path):
@@ -63,12 +63,14 @@ class State:
 
     def save(self, here, epoch):
         self.folder.mkdir(parents=True, exist_ok=True)
-        slot = min(self.slots, key=self.epoch)
-        with zipfile.ZipFile(slot, "w") as z:  # stored as it is: weights don't get smaller
+        if self.turn is None:  # looked up once: a large model's files take a while to read back
+            self.turn = min(self.slots, key=self.epoch)
+        with zipfile.ZipFile(self.turn, "w") as z:  # stored as it is: weights don't get smaller
             for name in KEPT:
                 if (here / name).exists():
                     z.write(here / name, name)
             z.comment = str(epoch).encode()
+        self.turn = next(slot for slot in self.slots if slot != self.turn)
 
     def restore(self, here):
         """Unpacks the newest whole state into `here`; returns its epoch."""

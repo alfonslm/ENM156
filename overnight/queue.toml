@@ -17,6 +17,24 @@ arguments = ["--count", "8000", "--val-count", "100", "--set", "scene.snr=[-8,10
 trainer = "stereo"
 arguments = ["--count", "4000", "--val-count", "100"]
 
+[recordings.stereo_8000]
+trainer = "stereo"
+arguments = ["--count", "8000", "--val-count", "100"]
+
+# --- Bigger: 1024 channels, about 25 M weights, for the best one-ear and the 2+2 stereo setup. Twice the recordings,
+# since so many weights learn a few by heart; a lower lr and a limit on the gradient, since they go astray more easily ---
+[[job]]
+name = "tcn_3mic_behind_8ms_1024"
+recordings = "twomic_8000"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "tcn.channels=1024",
+            "train.epochs=20", "train.lr=0.0005", "train.grad_clip=5.0"]
+
+[[job]]
+name = "stereo_4mics_8ms_1024"
+recordings = "stereo_8000"
+settings = ["stereo.mics=[0,1]", "model.type='tcn'", "model.mask_bound=1.5", "stft.long_factor=0", "stft.n_fft=128",
+            "stft.hop=64", "tcn.channels=1024", "train.epochs=20", "train.lr=0.0005", "train.grad_clip=5.0"]
+
 # --- The network also hears its own last output ---
 [[job]]
 name = "tcn_2mic_8ms_loop"
