@@ -5,6 +5,7 @@ next session carries on where this one was cut off. Only needs Python itself;
 the training runs as a command of its own. train_overnight.ipynb calls run().
 
   results/NAME/model.pt, best.pt, log.txt   a finished model
+  results/NAME/words.json                   the words a one-ear model gets right, once counted
   results/unfinished/NAME/                  the one being trained (see State)
   results/overnight-report.txt              how far everything is
 """
@@ -24,6 +25,8 @@ HERE = Path(__file__).resolve().parent
 SOUND = "https://github.com/microsoft/MS-SNSD"
 COPY_EVERY = 10 * 60  # seconds between copies of the unfinished training's state
 ROOM = {"ms-snsd": 3e9, "dns4": 5e9}  # bytes of memory that must be free to make recordings beside a training
+# The test recordings every model so far was scored on
+TEST = ("--count", 200, "--seed", 7, "--set", "scene.snr=[-3,-3]", "--set", "scene.point_noises=[1,3]")
 KEPT = ("resume.pt", "best.pt", "log.txt")
 
 
@@ -298,9 +301,39 @@ class Worker:
         shutil.copy(here / "model.pt", folder / "unfinished.pt")
         (folder / "unfinished.pt").rename(folder / "model.pt")
 
+    def count_words(self):
+        """Counts the words the finished one-ear models get right, for those
+        not counted yet. Comes last, so that it takes no time from training."""
+        names = [name for name, trainer, *_ in self.jobs
+                 if trainer == "twomic" and self.finished(name) and not (self.out / name / "words.json").exists()]
+        if not names:
+            return
+        print(f"\n===== counting the words of {len(names)} models", flush=True)
+        for p in self.processes:  # recordings made ahead aren't needed any more
+            p.kill()
+        try:
+            with self.making:
+                code, test, counted = self.code(self.head()), self.work / "recordings-test", self.work / "words.json"
+                sound = self.speech_and_noise("ms-snsd", code)[0].parent
+                if not (sound / "clean_test").exists():
+                    command("git", "sparse-checkout", "add", "clean_test", "noise_test", cwd=sound)
+                command(sys.executable, "-m", "pip", "install", "-q", "openai-whisper")
+                shutil.rmtree(test, ignore_errors=True)
+                command(sys.executable, "-m", "twomic.make_scenes", test, "test", *TEST, "--speech", sound / "clean_test",
+                        "--noise", sound / "noise_test", cwd=code)
+                models = {name: str(self.out / name / "model.pt") for name in names}
+                command(sys.executable, "-m", "twomic.words", "--set", f"twomic.scenes_dir={test}", "--json", counted,
+                        *(part for path in models.values() for part in ("--model", path)), cwd=code)
+            rows = json.loads(counted.read_text())
+            for name, path in models.items():
+                (self.out / name / "words.json").write_text(json.dumps({"noisy": rows["noisy"], name: rows[path]}))
+        except (RuntimeError, OSError) as e:  # the models are safe; the next session tries again
+            print(f"Counting words: {e}", flush=True)
+
     def run(self):
         try:
             self.run_all()
+            self.count_words()
         finally:
             for p in self.processes:
                 p.kill()

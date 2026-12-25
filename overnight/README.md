@@ -20,6 +20,9 @@ Recordings are made from MS-SNSD, or from a part of DNS-4 with `sound = "dns4"` 
 In `denoiser-models`, where the other notebooks save too:
 
 - `NAME/`: `model.pt`, `best.pt` and `log.txt` of a finished model. A name that has a `model.pt` is skipped.
+- `NAME/words.json`: which words of the 200 test recordings a finished one-ear model gets right (`twomic/words.py`).
+  Counted after the last training of the night, for the models that don't have it. If Colab ends the session
+  before that, a later one does it.
 - `unfinished/NAME/`: the model it is working on. Every ten minutes the training's state is written to one of
   two files in turn, so one is whole if the session ends in between. Deleted when the model is finished.
 - `overnight-report.txt`: the state of the whole list, written as often.

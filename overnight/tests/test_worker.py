@@ -71,6 +71,7 @@ def worker(tmp, out, jobs, hours=1.0, work="work", **options):
     (tmp / "queue.toml").write_text("\n".join(lines))
     w = Worker(tmp / out, tmp / work, hours, sound=tmp / "sound", queue=tmp / "queue.toml", **options)
     w.code = lambda commit: ROOT
+    w.count_words = lambda: None  # needs Whisper; words_counted() tests it
     return w
 
 
@@ -236,6 +237,34 @@ def other_sound(tmp, rng):
             and folders[0] == folders[2] != folders[1])
 
 
+def words_counted(tmp, rng):
+    """After the trainings, for finished one-ear models without a count; an error there loses nothing."""
+    jobs = {n: (k, []) for n, k in (("new", "twomic"), ("old", "twomic"), ("ears", "stereo"), ("undone", "twomic"))}
+    w, ran = worker(tmp, "words", jobs), []
+    for name in ("new", "old", "ears"):
+        (tmp / "words" / name).mkdir()
+        (tmp / "words" / name / "model.pt").touch()
+    (tmp / "words/old/words.json").write_text("kept")
+
+    def fake(*args, cwd=None, running=None):
+        args = [str(a) for a in args]
+        ran.append(args)
+        if "twomic.words" in args:
+            models = [b for a, b in zip(args, args[1:]) if a == "--model"]
+            Path(args[args.index("--json") + 1]).write_text(json.dumps({"noisy": [1]} | {m: [2] for m in models}))
+
+    with unittest.mock.patch("overnight.worker.command", side_effect=RuntimeError("no network")):
+        ok = "no network" in quietly(Worker.count_words, w) and not (tmp / "words/new/words.json").exists()
+    with unittest.mock.patch("overnight.worker.command", fake):
+        quietly(Worker.count_words, w)
+        calls = len(ran)
+        quietly(Worker.count_words, w)  # nothing left
+    ok &= json.loads((tmp / "words/new/words.json").read_text()) == {"noisy": [1], "new": [2]}
+    return (ok and calls and len(ran) == calls
+            and (tmp / "words/old/words.json").read_text() == "kept" and not (tmp / "words/ears/words.json").exists()
+            and not (tmp / "words/undone").exists())
+
+
 def fewer_of_more(tmp, rng):
     """The first scenes of a longer set are those of a shorter one, so the queue can share it."""
     w, same = worker(tmp, "prefix", {}), []
@@ -269,6 +298,7 @@ CHECKS = {
     "a damaged state": damaged_state,
     "finished by another session": finished_elsewhere,
     "other sound": other_sound,
+    "words counted last": words_counted,
     "a part of more recordings": fewer_of_more,
     "queue.toml": the_queue,
 }
