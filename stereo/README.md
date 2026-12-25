@@ -39,7 +39,6 @@ so one set of weights serves both.
 | at 8 ms | settings | weights | computing |
 |---|---|---|---|
 | separate | `stereo.connected=false` | 1.71 M | runs twice |
-| separate, three microphones per ear | and `stereo.mics=[0,1,2]` | 1.76 M | runs twice |
 | connected | (default) | 1.88 M | runs once |
 | connected, twice the size | `tcn.channels=354` | 3.43 M | runs once |
 | the same, three microphones per ear | and `stereo.mics=[0,1,2]` | 3.57 M | runs once |
@@ -70,7 +69,7 @@ From the repository's root, with the setup of the root `README.md`:
 for t in stereo/tests/test_*.py; do .venv/bin/python "$t" || break; done
 ```
 
-`train_on_colab.ipynb` does all of it on a free Google Colab GPU: scenes, the five
+`train_on_colab.ipynb` does all of it on a free Google Colab GPU: scenes, the four
 models of the comparison at 8 and 6 ms, and their scores.
 
 `model.mask_bound` is 1.5 because `config.toml`'s 1.0 never turns a frequency up,
