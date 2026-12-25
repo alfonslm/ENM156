@@ -3,8 +3,9 @@ Trains a denoiser on scenes recorded by a few microphones (made by
 twomic/make_scenes.py). Like src/train_pesq.py each batch is a piece of
 pesq.crop_seconds of pesq.batch_size scenes, and [train] sets the rest; the
 loss is twomic's own: how much of the speech is understood (ESTOI), the
-frames' distance to twomic.target and, if asked for, the SNR against it and a
-penalty for speech that says something else (twomic.words_weight). twomic.mics = [0]
+frames' distance to twomic.target and, if asked for, the SNR against it, over
+the whole or apart for speech and pauses (twomic.speech_weight, pause_weight),
+and a penalty for speech that says something else (twomic.words_weight). twomic.mics = [0]
 trains on the first microphone only, to compare with.
 
   .venv/bin/python -m twomic.train --set twomic.scenes_dir=/path/to/scenes
@@ -100,6 +101,29 @@ def soft_snr(est, target, goal):
     return 10 * torch.log10(power / ((est - target).pow(2).sum(-1) + 10 ** (-goal / 10) * power))
 
 
+def speech_and_pauses(est, target, n, speech_range, goal):
+    """Two scores in dB that need no model of hearing, each the mean over
+    the frames of n samples it applies to:
+
+    speech  the target over what differs from it, frame by frame, so quiet
+            speech counts as much as loud. Silence scores 0
+    pauses  how far what differs from the target there (the noise that is
+            left) stays below the clip's speech
+
+    A frame is speech if the target in it is at most speech_range dB below its
+    loudest frame. Never above goal, as in soft_snr."""
+    def power(wav):
+        return wav[..., :wav.shape[-1] // n * n].unflatten(-1, (-1, n)).pow(2).mean(-1)
+
+    voice = power(target)
+    speech = (voice > voice.amax(-1, keepdim=True) * 10 ** (-speech_range / 10)).float()
+    level = (voice * speech).sum(-1, keepdim=True) / speech.sum(-1, keepdim=True).clamp(min=1)
+    against = torch.where(speech > 0, voice, level) + 1e-10
+    db = 10 * torch.log10(against / (power(est - target) + 10 ** (-goal / 10) * against))
+    pause = 1 - speech
+    return tuple((db * part).sum() / part.sum().clamp(min=1) for part in (speech, pause))
+
+
 class WrongWords:
     """How badly speech fits what a trained recognizer hears in the target:
     -log probability of the target's letters, in their order, per letter. A
@@ -131,9 +155,9 @@ class Loss:
 
     def __init__(self, cfg, device):
         self.cfg, self.own, self.estoi, self.words = cfg, cfg["twomic"], None, None
-        if not any(self.own[f"{term}_weight"] for term in ("clarity", "frame", "snr", "words")):
-            raise SystemExit("twomic.clarity_weight, frame_weight, snr_weight and words_weight are all 0: "
-                             "nothing to train on")
+        if not any(self.own[f"{term}_weight"] for term in ("clarity", "frame", "snr", "speech", "pause", "words")):
+            raise SystemExit("twomic.clarity_weight, frame_weight, snr_weight, speech_weight, pause_weight and "
+                             "words_weight are all 0: nothing to train on")
         if self.own["clarity_weight"]:
             from torch_stoi import NegSTOILoss
             self.estoi = NegSTOILoss(sample_rate=cfg["data"]["sample_rate"], extended=True).to(device)
@@ -151,6 +175,12 @@ class Loss:
         if own["snr_weight"]:
             terms["snr"] = soft_snr(est, target, own["snr_goal"]).mean()
             total = total + own["snr_weight"] * (own["snr_goal"] - terms["snr"]) / own["snr_scale"]
+        if own["speech_weight"] or own["pause_weight"]:
+            scores = speech_and_pauses(est, target, round(own["speech_frame"] * self.cfg["data"]["sample_rate"]),
+                                       own["speech_range"], own["snr_goal"])
+            for name, value in zip(("speech", "pause"), scores):
+                terms[name] = value
+                total = total + own[f"{name}_weight"] * (own["snr_goal"] - value) / own["snr_scale"]
         if self.words is not None:
             terms["words"] = self.words(est, target)
             total = total + own["words_weight"] * terms["words"] / own["words_scale"]

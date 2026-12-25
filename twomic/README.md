@@ -67,11 +67,17 @@ and choose Runtime > Run all. Its first cell lists the models to train.
 how much of the speech is understood (ESTOI, `twomic.clarity_weight`) plus a
 smaller share of the frames' distance to the target (`twomic.frame_weight`).
 `--set twomic.snr_weight=1` adds the SNR against the target, which those two
-hardly see. `--set twomic.words_weight=1` adds a penalty for wrong speech: a
+hardly see. `--set twomic.speech_weight=1 --set twomic.pause_weight=0.05` instead
+judges speech and pauses apart: the SNR of every 32 ms with speech in it, and
+how quiet the noise left between the words is. With
+`--set twomic.clarity_weight=0 --set twomic.frame_weight=0` too, a model is
+trained on that alone, so it can't learn to please the clarity score it is
+later judged by. Keep the pauses' weight that low: in short trials 0.1 and more
+made models turn everything down, speech too. `--set twomic.words_weight=1` adds a penalty for wrong speech: a
 trained speech recognizer (wav2vec 2.0, 360 MB, downloaded by torchaudio)
 writes down the target, and the output costs more the worse it fits those
 letters, most where it clearly says something else. It is used in training only
-and hears English only. Both are off by default.
+and hears English only. All of these are off by default.
 `--set twomic.loop=true` gives the model its own last output frame as one more
 input, which adds no delay. Training imitates that loop with a few passes over
 the whole clip (`twomic.loop_passes`); validation, scoring and denoising run it

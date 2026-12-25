@@ -21,6 +21,12 @@ snr_weight = 0.0 # loss weight of the output's SNR against the target, in the wa
                  # hardly see the phase, so with this off a model can sound clear and still have a low SNR
 snr_scale = 5.0 # its typical size, dB below snr_goal
 snr_goal = 30.0 # dB from where on a better SNR hardly counts
+speech_weight = 0.0 # loss weight of the SNR where the target speaks, the mean over its frames in dB, so quiet speech
+                    # counts as much as loud; 0 = off. With snr_goal and snr_scale, like the next one
+pause_weight = 0.0 # loss weight of the noise left where the target is silent, in dB below its speech; 0 = off.
+                   # Above about 0.05 it pays to turn everything down, speech too
+speech_range = 30.0 # dB below its loudest frame that still counts as speech
+speech_frame = 0.032 # s, the length of those frames
 words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech recognizer writes down the target and tells
                    # how badly the output fits those letters: worst where it clearly says something else, or speaks
                    # where the target is silent. Training only; downloads 360 MB the first time
