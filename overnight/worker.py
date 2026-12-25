@@ -130,7 +130,8 @@ class Worker:
             known = subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=self.repo, capture_output=True)
             if known.returncode:
                 command("git", "fetch", "-q", "origin", commit, cwd=self.repo)
-            command("git", "worktree", "add", "-q", "--detach", folder, commit, cwd=self.repo)
+            # --force: also when git remembers a folder there that has been deleted
+            command("git", "worktree", "add", "-q", "--force", "--detach", folder, commit, cwd=self.repo)
         return folder
 
     def speech_and_noise(self):

@@ -8,6 +8,8 @@ short night, a damaged file and a job that fails. No dataset is needed.
 import contextlib
 import io
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -71,7 +73,7 @@ def worker(tmp, out, jobs, hours=1.0, **options):
 
 
 def same_after_a_cut(tmp, rng):
-    """The same weights, best epoch and lr with and without a cut, for both trainers."""
+    """The same weights, best epoch and lr with and without a cut, for both trainers and twomic.loop."""
     ok, save = True, Progress.save
     w = worker(tmp, "none", {})
 
@@ -80,11 +82,11 @@ def same_after_a_cut(tmp, rng):
         if args[-1] == 3:
             raise CutOff
 
-    for kind, package in KINDS.items():
-        folder = []
+    for label, kind, extra in (("one", "twomic", []), ("loop", "twomic", ["twomic.loop=true"]), ("both", "stereo", [])):
+        package, folder = KINDS[kind], []
         quietly(lambda: folder.append(w.recordings(kind, SCENES, ROOT)))
-        cfg = {name: package.settings.load_settings([*TINY, "train.epochs=6", f"{kind}.scenes_dir={folder[0]}",
-                                                     f"{kind}.output_dir={tmp / kind / name}", f"{kind}.resume=true"])
+        cfg = {name: package.settings.load_settings([*TINY, *extra, "train.epochs=6", f"{kind}.scenes_dir={folder[0]}",
+                                                     f"{kind}.output_dir={tmp / label / name}", f"{kind}.resume=true"])
                for name in ("whole", "cut")}
         quietly(package.train.train, cfg["whole"])
         Progress.save = save_and_die
@@ -96,14 +98,14 @@ def same_after_a_cut(tmp, rng):
         finally:
             Progress.save = save
         said = quietly(package.train.train, cfg["cut"])
-        whole, cut = ({f: torch.load(tmp / kind / n / f, weights_only=True) for f in ("model.pt", "best.pt")}
+        whole, cut = ({f: torch.load(tmp / label / n / f, weights_only=True) for f in ("model.pt", "best.pt")}
                       for n in ("whole", "cut"))
-        log = (tmp / kind / "cut" / "log.txt").read_text()
+        log = (tmp / label / "cut" / "log.txt").read_text()
         ok &= "Carrying on after epoch 3" in said and "epoch   3" not in said
         ok &= all(whole[f]["info"] == cut[f]["info"] and all(torch.equal(v, cut[f]["state_dict"][k])
                                                              for k, v in whole[f]["state_dict"].items()) for f in whole)
         ok &= [log.count(f"\nepoch   {n} ") for n in range(1, 7)] == [1] * 6
-        ok &= not (tmp / kind / "cut" / "resume.pt").exists()
+        ok &= not (tmp / label / "cut" / "resume.pt").exists()
     return ok
 
 
@@ -173,6 +175,26 @@ def stopped_by_hand(tmp, rng):
     return False
 
 
+def code_of_a_commit(tmp, rng):
+    """The project as it was at a commit, also after the folder was deleted."""
+    repo = tmp / "repo"
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=repo,  # noqa: E731
+                                    check=True, capture_output=True, text=True).stdout.strip()
+    repo.mkdir()
+    git("init", "-q")
+    for text in ("old", "new"):
+        (repo / "file").write_text(text)
+        git("add", "file")
+        git("commit", "-q", "-m", text)
+    w = worker(tmp, "code", {}, repo=repo)
+    del w.code  # the real one again
+    ok = []
+    for _ in range(2):
+        quietly(lambda: ok.append((w.code(git("rev-parse", "HEAD~1")) / "file").read_text() == "old"))
+        shutil.rmtree(tmp / "work" / f"code-{git('rev-parse', 'HEAD~1')[:12]}")
+    return ok == [True, True]
+
+
 def damaged_state(tmp, rng):
     """If the newest state wasn't written to the end, the one before it is used."""
     here, state = tmp / "here", State(tmp / "damaged")
@@ -215,6 +237,7 @@ CHECKS = {
     "two nights": two_nights,
     "a job that fails": a_job_that_fails,
     "stopped by hand": stopped_by_hand,
+    "the code of a commit": code_of_a_commit,
     "a damaged state": damaged_state,
     "finished by another session": finished_elsewhere,
     "queue.toml": the_queue,
