@@ -1,9 +1,10 @@
 """
 Checks the spiking network like tests/test_stream.py checks the others:
 live (streamed) denoising gives the same audio as the whole recording at
-once, the output never depends on later input, and running a clip frame by
-frame with step() equals forward(). Also that a checkpoint rebuilds the same
-network. Untrained model and random audio, so no dataset is needed.
+once, the output never depends on later input, running a clip frame by frame
+with step() equals forward(), and CostMeter counts the same spikes and cost
+streamed as offline. Also that a checkpoint rebuilds the same network.
+Untrained model and random audio, so no dataset is needed.
 
   .venv/bin/python tests/test_snn_stream.py
 """
@@ -14,10 +15,12 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.config import load_config, merge  # noqa: E402
 from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from denoiser.pipeline import enhance  # noqa: E402
+from denoiser.snn.stats import CostMeter  # noqa: E402
+from denoiser.stream import StreamingDenoiser  # noqa: E402
 from test_stream import streamed  # noqa: E402
 
 STFT = {"n_fft": 256, "hop": 64, "long_factor": 0, "causal": True}
@@ -27,8 +30,21 @@ CASES = [  # [snn] settings changed from config.toml, and the output
     ({"steps_per_frame": 3}, "complex_mask"),
     ({"recurrent": True, "steps_per_frame": 2, "hidden": [48]}, "mask"),
     ({"learn_decay": False, "decay": 0.0}, "magnitude"),
+    ({"hidden": [48, 48, 48], "skip": True, "recurrent": True, "steps_per_frame": 2}, "complex_mask"),
+    ({"hidden": [48, 48, 48], "skip": True, "norm": True, "init_gain": 3.0}, "complex_mask"),
 ]
 SMALL = {"hidden": [64, 48], "threshold": 0.1}  # low threshold: an untrained network should spike
+
+
+def counted_stream(model, cfg, wav):
+    """CostMeter after streaming wav, followed by n_fft zeros: then the streamed
+    frames are the ones enhance() runs the model on."""
+    meter = CostMeter(model)
+    stream = StreamingDenoiser(model, cfg, torch.device("cpu"))
+    for chunk in torch.cat([wav, torch.zeros(cfg["stft"]["n_fft"])]).split(cfg["stft"]["hop"]):
+        stream.process(chunk)
+        meter.add()
+    return meter
 
 
 def main():
@@ -40,8 +56,11 @@ def main():
                                                    "snn": {**SMALL, **snn}})
         model = make_model(cfg).eval()
         with torch.no_grad():
+            offline_meter = CostMeter(model)
             offline = enhance(model, wav, cfg)
+            offline_meter.add()
             rate = model.spike_rate.item()
+            streamed_meter = counted_stream(model, cfg, wav)
             live_err = (streamed(model, cfg, wav) - offline).abs().max().item()
 
             # frame by frame with step() == forward(), for a batch of two
@@ -66,11 +85,14 @@ def main():
             with torch.no_grad():
                 load_err = (enhance(loaded.eval(), wav, loaded_cfg) - offline).abs().max().item()
 
-        ok = max(live_err, step_err, load_err) < 1e-4 and causal_err < 1e-5 and 0 < rate < 1
+        same_count = (streamed_meter.frames == offline_meter.frames and streamed_meter.spikes == offline_meter.spikes
+                      and streamed_meter.cost(cfg) == offline_meter.cost(cfg))
+        ok = max(live_err, step_err, load_err) < 1e-4 and causal_err < 1e-5 and 0 < rate < 1 and same_count
         failed |= not ok
         print(f"{'ok  ' if ok else 'FAIL'} {cfg['snn']} {output}: stream vs offline {live_err:.1e}, "
               f"step vs forward {step_err:.1e}, looks ahead {causal_err:.1e}, "
-              f"reloaded {load_err:.1e}, spike rate {rate:.2f}")
+              f"reloaded {load_err:.1e}, spike rate {rate:.2f}, spikes streamed {streamed_meter.spikes} "
+              f"vs offline {offline_meter.spikes}")
     sys.exit(1 if failed else 0)
 
 

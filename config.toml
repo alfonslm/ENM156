@@ -1,38 +1,50 @@
-# Shared default settings. Don't put personal settings here: anything that
-# depends on your machine (dataset path, device, sizes that must fit your
-# VRAM) goes in config.local.toml, which overrides these keys and is
-# git-ignored. A single run can override either with --set, e.g.
-#   .venv/bin/python train.py --set train.epochs=5 --set stft.causal=false
+# Shared default settings, with what each one does.
+# `SETTINGS` in `src/denoiser/config.py` lists every setting and the values it may have.
+# A run stops on anything not listed there, so a new setting goes in both files.
+# Anything that depends on your machine (dataset path, device, sizes that must fit your
+# VRAM) goes in `config.local.toml`, which overrides this file and is git-ignored.
+# A single run can override both with `--config FILE` and `--set`, applied in the order
+# given (see "Settings files" in `README.md`), e.g.
+#   .venv/bin/python src/train_pesq.py --set train.epochs=5 --set stft.causal=false
+# Relative paths in any setting start at the repository root.
 
 [data]
 voicebank_dir = "data/VoiceBank-DEMAND-16k/data" # the VoiceBank-DEMAND parquets, used for every split
-                                                 # below left at ""; relative paths are relative to this file
+                                                 # below left at ""
 train_dir = "" # folder with train-*.parquet; "" = voicebank_dir
 val_dir = "" # folder with val-*.parquet; "" = voicebank_dir, which has none, so its test-*.parquet
              # (the test set itself) is used for validation
 test_dir = "" # folder with test-*.parquet; "" = voicebank_dir
+dns4_dir = "data/dns4" # DNS Challenge 4 data at 16 kHz (denoiser.dns4; docs/datasets.md): the folder
+                       # that holds datasets_fullband/
+dnsmos_model = "data/dnsmos/sig_bak_ovr.onnx" # DNSMOS P.835 (denoiser.dnsmos; docs/datasets.md)
 sample_rate = 16000 # Hz
+audio_cache = "runs/audio_cache" # train_pesq.py: the decoded training audio is written here once (VoiceBank: ~9 GB) and
+                                 # shared by every run, so runs side by side need its RAM only once; "" = each
+                                 # run loads its own copy into RAM instead
 device = "" # "" = cuda if available, else cpu
 audio_device = "" # train.py: where the training audio is kept: "" = same as device, "cpu" saves VRAM
 vram_fraction = 0.9 # share of the GPU's memory PyTorch may use: the rest is left for the desktop when
                     # it runs on the same GPU (a full GPU freezes the screen); 1 = no limit
 
 [stft]
-n_fft = 128 # Samples per frame. Tradeoff between either time or frequency resolution
-hop = 80 # How many samples the frame window moves between frames (must be less than n_fft)
-long_factor = 10 # Extra input from a window n_fft * long_factor samples long; 0 = off
-causal = true # Frames only see the past (needed live); false = centred frames
+n_fft = 512 # samples per frame: more = finer frequency resolution, coarser time resolution
+hop = 128 # samples between the starts of two frames; below n_fft, so the windows overlap (any such
+          # hop works: the inverse STFT divides by the windows' overlap); n_fft / 4 is common
+long_factor = 0 # extra input from a window n_fft * long_factor samples long; 0 = off
+causal = true # frames only see the past (needed live); false = centred frames
 
 [model]
 type = "mlp" # "mlp" (Multilayer Perceptron: each frame on its own), "tcn" (Temporal Convolutional Network: convolutions over the past frames, see [tcn])
              # or "snn" (spiking network that remembers the past in its neurons, see [snn]; train it with train_pesq.py)
 hidden = [1024, 1024] # mlp only: hidden layer sizes
-output = "magnitude" # "magnitude" or "mask" (gain 0..1; both reuse the noisy phase), or "complex_mask" (also fixes phase)
+output = "complex_mask" # "magnitude" or "mask" (gain 0..1; both reuse the noisy phase), or "complex_mask" (also fixes phase)
 compress = 0.3 # complex_mask only: magnitude exponent, squeezes the range like log1p
 mag_weight = 0.7 # complex_mask only: loss weight of magnitude vs real/imag MSE
 mag_input = true # complex_mask only: also give the model the log1p magnitude, not just real/imag
 mask_bound = 1.0 # complex_mask only: soft limit (tanh) on the mask's size, phase stays free; it acts on
-                 # the compressed spectrum, so 1.5 allows a gain of 1.5 ** (1 / compress) ~ 3.9; 0 = no limit
+                 # the compressed spectrum, so the gain stays below mask_bound ** (1 / compress): 1.0 never
+                 # amplifies, 1.5 allows ~3.9 with compress = 0.3; 0 = no limit
 filterbank = "" # a filterbank.pt from train_filterbank.py: its frozen encoder/decoder replaces the STFT
                 # (needs output = "mask"; train_pesq.py without the MSE term, not train.py or streaming)
 
@@ -42,36 +54,63 @@ kernel = 3 # frames per convolution
 dilations = [1, 2, 4, 8, 16, 32] # one residual block each; sees 1 + (kernel - 1) * sum(dilations) frames
 
 [snn]
-# Spiking network (denoiser/snn): layers of leaky integrate-and-fire neurons that send spikes (0 or 1) to
+# Spiking network (src/denoiser/snn): layers of leaky integrate-and-fire neurons that send spikes (0 or 1) to
 # the next layer, then a readout layer that doesn't spike. One time step per frame unless steps_per_frame > 1
 hidden = [256, 256, 256] # neurons of each spiking layer
 recurrent = false # each layer also gets its own spikes of the step before
-decay = 0.9 # share of a neuron's membrane potential kept per time step, at the start; 0 = no memory
+decay = 0.5 # share of a neuron's membrane potential kept per time step, at the start; 0..1, 0 = no memory
 readout_decay = 0.5 # the same for the readout layer: higher = smoother output over time
 learn_decay = true # every neuron learns its own decay
 threshold = 1.0 # membrane potential at which a neuron spikes
-surrogate_slope = 25 # steepness of the stand-in gradient of a spike; higher = only neurons near the threshold learn
+surrogate_slope = 5 # steepness of the stand-in gradient of a spike; higher = only neurons near the threshold learn
+surrogate = "fast_sigmoid" # shape of that stand-in gradient, 1 at the threshold: "fast_sigmoid" (sharp peak,
+                           # long tails), "arctan" (wider around the threshold, long tails) or "triangle" (zero
+                           # beyond 1 / surrogate_slope, so neurons far from it don't learn); see
+                           # denoiser/snn/neurons.py. Only changes training: a trained model runs the same
 steps_per_frame = 1 # time steps per frame, all with the same input; more = finer spike timing at that many times the cost
+skip = true # each layer's input current is also added to the next layer's (where they have the same size); helps deep networks train
+norm = true # batch normalisation of each layer's input current; a fixed scale and shift per neuron once trained
+init_gain = 1.0 # scales the starting weights of the layers fed by spikes; 1 leaves deep layers nearly silent at the start
+spiking = true # false: smooth neurons instead of spikes; not a spiking network, only a control for what spikes cost in quality
 rate_weight = 0.0 # train_pesq.py: loss weight on the mean spikes per neuron per step, for fewer spikes; 0 = off
+
+[energy]
+# evaluate.py's cost estimate (src/denoiser/snn/stats.py): pJ per operation of each type. The defaults are the
+# usual 45 nm figures (Horowitz 2014, 32-bit float), a convention for comparing networks, not a measurement;
+# change them to see how another assumption shifts the comparison. Every model type is counted the same way.
+mac = 4.6 # one multiply-accumulate of the network (a weight times a value, added up)
+synop = 0.9 # one spike arriving at a weight: an addition only
+neuron_update = 4.6 # one spiking neuron (or readout neuron) per time step: its leak and incoming current
+fft_mac = 4.6 # one multiply-add around the network: STFT, window, features, applying the output, inverse STFT
+memory_bit = 0.0 # one bit of a weight read from memory (32-bit weights); 0 = memory left out
 
 [train]
 epochs = 10
 lr = 1e-3
-lr_schedule = "step" # how the lr changes, set per batch: "step" (StepLR, below) or "wsd" (warmup-stable-decay:
+optimizer = "adam" # "adam" or "adamw"; they differ only when weight_decay is above 0
+weight_decay = 0.0 # pulls the weight matrices toward 0 (not biases or per-neuron values such as the spiking
+                   # neurons' learned decays). "adam" adds it to the gradient like an L2 term in the loss, so
+                   # Adam's per-weight step sizes rescale it and weights with small gradients are barely
+                   # regularized; "adamw" shrinks every weight directly by lr * weight_decay per step
+lr_schedule = "wsd" # how the lr changes, set per batch: "step" (StepLR, below) or "wsd" (warmup-stable-decay:
                      # lr for most of the run, then a cosine down to lr_end; good for long runs, and a
                      # checkpoint from the stable part is a fine place to continue or branch from)
-warmup_steps = 0 # both: batches at the start where the lr rises linearly from ~0 to lr; ~1000 for a long run
+warmup_steps = 250 # both: batches at the start where the lr rises linearly from ~0 to lr; ~1000 for a long run
 lr_step = 0 # step: every this many epochs the lr is multiplied by lr_gamma; 0 = constant lr
-lr_gamma = 0.5
-decay_share = 0.2 # wsd: the last share (0..1) of all batches, where the lr decays; 0.1-0.2 is typical
+lr_gamma = 0.5 # step: what the lr is multiplied by every lr_step epochs
+decay_share = 0.5 # wsd: the last share (0..1) of all batches, where the lr decays; 0.1-0.2 is typical
 lr_end = 1e-5 # wsd: the lr at the last batch
-batch_size = 128 # frames per batch (crops per batch = batch_size / crop_frames)
-crop_frames = 1 # consecutive frames per training example; 1 is fine for the mlp, tcn wants ~100-300
-max_train = 2000 # clips; 0 = all (VoiceBank: 11572). All clips are held in RAM
+batch_size = 128 # train.py: frames per batch (crops per batch = batch_size / crop_frames); train_pesq.py
+                 # uses pesq.batch_size
+crop_frames = 1 # train.py: consecutive frames per training example; 1 is fine for the mlp, tcn wants ~100-300
+grad_clip = 0.0 # > 0: scale the gradients down when their total norm exceeds this; 0 = off. Guards against a
+                # rare huge gradient (spiking networks trained through time) wrecking a run. Pick it from the
+                # grad_norm the epoch lines show: a little above its usual value
+max_train = 0 # clips; 0 = all (VoiceBank: 11572). All clips are held in RAM
 max_val = 256 # validation clips; 0 = all (VoiceBank: its 824 test clips)
 train_every = 1 # train_pesq.py: use each Nth training clip only (the files are sorted by speaker,
 val_every = 1   # so this keeps every speaker, unlike max_train); the same for validation
-seed = -1 # train_pesq.py: seeds the initial weights and the crops; -1 = different every run
+seed = 0 # train_pesq.py: seeds the initial weights and the crops; -1 = different every run
 clean_share = 0.05 # share (0..1) of training crops whose noisy input is swapped for the clean speech, so the
                 # model also learns to leave clean speech alone; 0.05-0.1 is a reasonable range
 num_samples = 8 # 0 = none; otherwise clean/noisy/denoised triples are saved after training: always the
@@ -80,11 +119,12 @@ num_samples = 8 # 0 = none; otherwise clean/noisy/denoised triples are saved aft
 output_dir = "runs/default"
 save_checkpoints = 2 # besides the final model.pt, after each epoch: 0 = nothing, 1 = every epoch (epoch_NNN.pt),
                      # 2 = the best so far (best.pt), 3 = the 3 best (best_epoch_NNN.pt); "best" = val_loss
-                     # in train.py, val_PESQ in train_pesq.py
+                     # in train.py, val_PESQ in train_pesq.py. If the last epoch is kept too, model.pt is the
+                     # same file under a second name (no second copy)
 init_from = "" # train.py: a model.pt to continue training from; "" = start fresh
 
 [filterbank]
-# A learned encoder/decoder that can replace the STFT (denoiser/filterbank.py). train_filterbank.py
+# A learned encoder/decoder that can replace the STFT (src/denoiser/filterbank.py). train_filterbank.py
 # trains it (step 1 of two-step training); compare_oracles.py compares it to the STFT;
 # model.filterbank lets train_pesq.py train a denoiser on it.
 filters = 256 # channels of the latent: the learned counterpart of frequency bins
@@ -102,8 +142,8 @@ pesq_weight = 0 # loss = -SNR / 10 + pesq_weight * PESQ loss (train_pesq.py's, ~
 output_dir = "runs/filterbank"
 
 [mix]
-# denoiser/make_mixtures.py: writes fixed-length train/val mixtures for data.train_dir / data.val_dir.
-# Relative paths are relative to this file; set your own in config.local.toml.
+# src/denoiser/make_mixtures.py: writes fixed-length train/val mixtures for data.train_dir / data.val_dir.
+# Set your own paths in config.local.toml.
 vctk_dir = "data/VCTK-Corpus-0.92" # holds speaker-info.txt and wav48_silence_trimmed/
 demand_dir = "data/DEMAND-16k" # one folder per environment, each with ch01.wav (16 kHz)
 voicebank_logs = "data/VoiceBank-DEMAND-16k/logfiles" # log_trainset_28spk.txt, log_testset.txt
@@ -120,17 +160,19 @@ val_noise_share = 0.1 # share of each noise kept for validation only
 pause_min = 0.05 # seconds of an utterance's own silence kept at each end when joining (random in between)
 pause_max = 0.25
 crossfade = 0.05 # seconds; voicebank recipe: crossfade between joined noise pieces
-seed = 0
+seed = 0 # picks the validation speakers and draws every mixture (and the voicebank recipe's noise split);
+         # same seed = same files
 
 [pesq]
-# train_pesq.py: loss = PESQ loss + mse_weight * MSE / mse_scale + stoi_weight * (1 - STOI) / stoi_scale
+# train_pesq.py: loss = pesq_weight * PESQ loss + mse_weight * MSE / mse_scale + stoi_weight * (1 - STOI) / stoi_scale
 # The scales are typical values of each term, so a weight of 1 makes that term count about as much
 # as the PESQ loss (~1). MSE is train.py's frame loss and keeps the spectrum close to the clean one;
 # STOI keeps speech intelligible. PESQ alone tends to remove noise at the cost of a thin, tinny sound.
-mse_weight = 0 # 1 or 0 is on or off
+pesq_weight = 1 # 0 = off (still estimated for the log); with mse_weight = 1, stoi_weight = 0: MSE-only training
+mse_weight = 1 # 0 = off; any other value scales the term, e.g. 0.25 = a quarter of the PESQ loss
 mse_scale = 0.003
-stoi_weight = 0 # 1 or 0 is on or off
-stoi_scale = 0.1
+stoi_weight = 1 # 0 = off; the same as mse_weight
+stoi_scale = 0.06
 init_from = "" # train_pesq.py: the model.pt to fine-tune (separate from train.init_from); "" = start fresh
 batch_size = 8 # clips per batch
 crop_seconds = 2.0 # length of each training piece, from a random start; shorter clips are left out (2 s keeps ~87% of them)

@@ -1,0 +1,43 @@
+name: Feature
+description: Something new that should become possible, and why it matters.
+type: Feature
+projects: ["supersonic-lumina/1"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Describe **what** should become possible and **why**. How to build it is worked out later,
+        usually in Task sub-issues. Already know the steps? Use the Task template instead.
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: What's missing or hard today, and why does it matter?
+      placeholder: >-
+        All our models are trained and evaluated on VoiceBank-DEMAND only, so we can't compare
+        them with spiking denoisers that report results on the N-DNS Challenge.
+    validations:
+      required: true
+      min_length: 20
+
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: What will we be able to do once this exists?
+      placeholder: >-
+        We can train and evaluate any of our models on DNS Challenge 4 data and put the scores
+        next to published N-DNS results.
+    validations:
+      required: true
+      min_length: 20
+
+  - type: textarea
+    id: ideas
+    attributes:
+      label: Ideas
+      description: >-
+        Possible approaches, papers or prior work, and anything you've already ruled out.
+        Rough notes are fine.
+      placeholder: A download script for the DNS Challenge 4 data, and dataset paths in config.toml.

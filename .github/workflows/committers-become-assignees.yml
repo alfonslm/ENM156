@@ -1,0 +1,25 @@
+name: Committers become assignees
+
+# Merge commits don't assign the committer, so if you solved a merge conflict, assign yourself manually.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  assign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Assign everyone with a commit in the PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GH_REPO/pulls/$PR/commits?per_page=100" \
+            --jq '[.[] | select(.author.type == "User" and (.parents | length) == 1) | .author.login] | unique | {assignees: .}' \
+            | gh api -X POST "repos/$GH_REPO/issues/$PR/assignees" --input - > /dev/null

@@ -1,23 +1,39 @@
-# What the Python project imports (Python 3.11 or newer: settings are read
-# with tomllib). No versions are pinned: none is known to be required.
+# Python >= 3.11 is required
+#
+# Install:
+#   python3 -m venv .venv
 #   .venv/bin/pip install -r requirements.txt
+#
+# GPU: older NVIDIA cards and machines without a GPU need a different PyTorch
+# build, installed first: see docs/setup-linux.md, step 3.
 
-# everything
-torch
-numpy
-soundfile        # reading and writing audio (denoiser/data.py, saved samples)
-pyarrow          # the parquet files of the dataset (denoiser/data.py)
+# --- Core: training, data loading, live denoising ---
+torch>=2.1
+numpy>=1.24
+scipy>=1.10         # resampling: src/denoiser/make_mixtures.py, src/denoiser/dns4.py
+soundfile>=0.12     # reading and writing audio
+pyarrow>=14         # parquet datasets
 
-# evaluate.py
-pesq
-pystoi
+# --- Evaluation: evaluate.py ---
+# pesq is a compiled C extension. If pip has to build it, you need a C
+# compiler and the Python headers (Ubuntu/WSL: sudo apt install build-essential python3-dev).
+pesq>=0.0.4
+pystoi>=0.4
+onnxruntime>=1.16  # DNSMOS P.835: src/denoiser/dnsmos.py
 
-# train_pesq.py
-torch-pesq       # the differentiable PESQ loss (denoiser/pesq_loss.py)
-torchaudio       # the impulse responses of its filters (denoiser/pesq_loss.py)
+# --- PESQ-loss training: train_pesq.py, src/denoiser/pesq_loss.py ---
+torchaudio>=2.1     # keep in step with your torch version
+torch-pesq>=0.1.2
+torch-stoi>=0.2     # only needed for the optional STOI loss term
 
-# denoiser/make_mixtures.py
-scipy            # resampling to 16 kHz
+# --- Optional: plot_runs.py ---
+matplotlib>=3.8
 
-# optional: only train_pesq.py with pesq.stoi_weight > 0 imports it
-# torch-stoi
+# --- Optional: live_demo.py with the microphone and the speakers (not needed for --input with --output) ---
+# sounddevice>=0.4    # on Linux also: sudo apt install libportaudio2
+
+# --- Issue checks: .github/scripts/check_issues.py ---
+pyyaml>=6.0
+
+# --- Browser demo: demos/web/server.py ---
+aiohttp>=3.9

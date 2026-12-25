@@ -1,0 +1,9 @@
+# People with write access still see a blank issue option, marked "Maintainers only".
+blank_issues_enabled: false
+contact_links:
+  - name: Planning Board
+    url: https://github.com/orgs/supersonic-lumina/projects/1
+    about: Before opening an issue, check that it isn't already planned or being worked on.
+  - name: Question or discussion
+    url: https://discord.com/channels/1567551021905871059/1567551022740541626
+    about: Not a bug, feature or task? Ask on the team Discord.

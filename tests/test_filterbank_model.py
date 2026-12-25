@@ -16,7 +16,7 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import train  # noqa: E402
 from denoiser.config import load_config  # noqa: E402
 from denoiser.filterbank import Filterbank, save_filterbank  # noqa: E402
