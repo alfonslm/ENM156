@@ -65,8 +65,7 @@ def processed(wavs, cfg):
 
 
 def training_target(wavs, cfg):
-    """What a list of clean float clips becomes for twomic.target."""
-    if cfg["twomic"]["target"] == "clean":
-        return wavs
-    return [processed(wav[None], cfg)[0] for wav in wavs] if len({len(w) for w in wavs}) > 1 else [
-        out for i in range(0, len(wavs), 64) for out in processed(np.stack(wavs[i:i + 64]), cfg)]
+    """processed() for a list of clips, together if they are equally long, which is much faster."""
+    if len({len(w) for w in wavs}) == 1:
+        return list(processed(np.stack(wavs), cfg))
+    return [processed(wav[None], cfg)[0] for wav in wavs]

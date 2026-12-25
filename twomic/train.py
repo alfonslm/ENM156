@@ -30,21 +30,25 @@ from .settings import load_settings
 from .target import training_target
 
 TARGETS = ("clean", "processed")
+AT_ONCE = 64  # scenes made into targets together
 
 
-def load_scenes(cfg, split, max_scenes):
-    """[(microphones (samples, mics), clean (samples,))] as int16, from twomic.scenes_dir."""
+def load_scenes(cfg, split, max_scenes, only_used=False):
+    """[(microphones (samples, mics), clean (samples,))] as int16, from
+    twomic.scenes_dir. only_used keeps twomic.mics alone, to save memory."""
     folder, wanted = resolve_path(cfg["twomic"]["scenes_dir"]), cfg["twomic"]["mics"]
     files = sorted(folder.glob(f"{split}-*.parquet"))
     if not files:
         raise SystemExit(f"No {split}-*.parquet files in {folder}: make some with twomic/make_scenes.py "
                          "and set twomic.scenes_dir")
-    scenes = list(load_pairs(files, max_scenes, cfg["data"]["sample_rate"], dtype="int16"))
-    if scenes[0][0].ndim != 2:
-        raise SystemExit(f"{folder} holds one-microphone recordings; twomic needs those of twomic/make_scenes.py")
-    if scenes[0][0].shape[1] <= max(wanted):
-        raise SystemExit(f"{folder} was recorded with {scenes[0][0].shape[1]} microphones, numbered from 0; "
-                         f"twomic.mics is {wanted}")
+    scenes = []
+    for noisy, clean in load_pairs(files, max_scenes, cfg["data"]["sample_rate"], dtype="int16"):
+        if noisy.ndim != 2:
+            raise SystemExit(f"{folder} holds one-microphone recordings; twomic needs those of twomic/make_scenes.py")
+        if noisy.shape[1] <= max(wanted):
+            raise SystemExit(f"{folder} was recorded with {noisy.shape[1]} microphones, numbered from 0; "
+                             f"twomic.mics is {wanted}")
+        scenes.append((noisy[:, wanted] if only_used else noisy, clean))
     return scenes
 
 
@@ -57,15 +61,17 @@ def to_int16(wav):
 
 
 def with_target(scenes, cfg):
-    """[(microphones the model uses (mics, samples), clean, twomic.target)] as int16."""
+    """load_scenes(only_used=True) -> [(microphones (mics, samples), clean, twomic.target)] as int16."""
     if cfg["twomic"]["target"] not in TARGETS:
         raise SystemExit(f"twomic.target must be one of {TARGETS}, got {cfg['twomic']['target']!r}")
-    mics = cfg["twomic"]["mics"]
-    noisy = [n[:, mics].T.copy() for n, _ in scenes]
     if cfg["twomic"]["target"] == "clean":
-        return [(n, c, c) for n, (_, c) in zip(noisy, scenes)]
-    targets = training_target([as_float(c) for _, c in scenes], cfg)
-    return [(n, c, to_int16(t)) for n, (_, c), t in zip(noisy, scenes, targets)]
+        return [(n.T, c, c) for n, c in scenes]
+    out = []
+    for i in range(0, len(scenes), AT_ONCE):
+        some = scenes[i:i + AT_ONCE]
+        targets = training_target([as_float(c) for _, c in some], cfg)
+        out += [(n.T, c, to_int16(t)) for (n, c), t in zip(some, targets)]
+    return out
 
 
 def batch_of(scenes, crop, device):
@@ -131,7 +137,7 @@ def train(cfg):
         model = make_model(cfg).to(device)
     print_config(cfg, ("twomic", "target", "scene", "stft", "model", "tcn", "train", "pesq"))
     print(describe(cfg))
-    scenes, val = (with_target(load_scenes(cfg, split, tr[f"max_{split}"]), cfg) for split in ("train", "val"))
+    scenes, val = (with_target(load_scenes(cfg, split, tr[f"max_{split}"], only_used=True), cfg) for split in ("train", "val"))
     release_freed_memory()
     crop, size = round(cfg["pesq"]["crop_seconds"] * cfg["data"]["sample_rate"]), cfg["pesq"]["batch_size"]
     scenes = [s for s in scenes if s[0].shape[1] >= crop]

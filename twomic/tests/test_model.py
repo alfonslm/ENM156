@@ -106,7 +106,7 @@ def batches_are_pieces_of_scenes():
     """The same moment of every microphone, the clean speech and the target; and clean speech put in reaches all."""
     cfg = settings(CASES[0] + ["twomic.mics=[0, 2]"])
     clock = np.arange(16000, dtype="int16")
-    scenes = with_target([(np.stack([clock, -clock, clock + 5], 1), clock)] * 4, cfg | {
+    scenes = with_target([(np.stack([clock, clock + 5], 1), clock)] * 4, cfg | {
         "twomic": cfg["twomic"] | {"target": "clean"}})
     noisy, clean, target = batch_of(scenes, 4000, "cpu")
     swapped = swap_in_clean(noisy, clean + 1, 1.0)

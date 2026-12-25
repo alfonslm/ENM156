@@ -112,7 +112,7 @@ def training(tmp, rng):
         quietly(train, cfg)
     finally:
         sys.stdout, sys.stderr = out, err  # train() copies them to its log
-    val, criterion = with_target(load_scenes(cfg, "val", 0), cfg), Loss(cfg, CPU)
+    val, criterion = with_target(load_scenes(cfg, "val", 0, only_used=True), cfg), Loss(cfg, CPU)
     model, stored = load_checkpoint(tmp / "run" / "model.pt", load_settings(), CPU)
     torch.manual_seed(0)
     before, after = (validate(m, val, criterion, CPU) for m in (make_model(cfg), model))
