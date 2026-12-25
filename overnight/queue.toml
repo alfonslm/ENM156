@@ -1,0 +1,87 @@
+# What the overnight worker trains, from top to bottom. A model that is in the results folder already is skipped, so
+# finished jobs can stay in the list. A name must be new for new settings: it is the model's folder on Google Drive.
+#
+# Each [[job]]: name; recordings, one of those below, which also says who trains it; settings, as after --set.
+
+# --- The simulated recordings: the arguments of <trainer>/make_scenes.py. Made anew in each Colab session (the same
+# arguments give the same recordings) ---
+[recordings.twomic]
+trainer = "twomic"
+arguments = ["--count", "4000", "--val-count", "100", "--set", "scene.snr=[-8,10]"]
+
+[recordings.twomic_8000]
+trainer = "twomic"
+arguments = ["--count", "8000", "--val-count", "100", "--set", "scene.snr=[-8,10]"]
+
+[recordings.stereo]
+trainer = "stereo"
+arguments = ["--count", "4000", "--val-count", "100"]
+
+# --- Both ears in one network: 2+2 against 3+3 microphones ---
+[[job]]
+name = "stereo_4mics_8ms"
+recordings = "stereo"
+settings = ["stereo.mics=[0,1]", "model.type='tcn'", "model.mask_bound=1.5", "tcn.channels=354", "stft.long_factor=0",
+            "stft.n_fft=128", "stft.hop=64"]
+
+[[job]]
+name = "stereo_6mics_8ms"
+recordings = "stereo"
+settings = ["stereo.mics=[0,1,2]", "model.type='tcn'", "model.mask_bound=1.5", "tcn.channels=354", "stft.long_factor=0",
+            "stft.n_fft=128", "stft.hop=64"]
+
+[[job]]
+name = "stereo_4mics_6ms"
+recordings = "stereo"
+settings = ["stereo.mics=[0,1]", "model.type='tcn'", "model.mask_bound=1.5", "tcn.channels=354", "stft.long_factor=0",
+            "stft.n_fft=96", "stft.hop=48"]
+
+[[job]]
+name = "stereo_6mics_6ms"
+recordings = "stereo"
+settings = ["stereo.mics=[0,1,2]", "model.type='tcn'", "model.mask_bound=1.5", "tcn.channels=354", "stft.long_factor=0",
+            "stft.n_fft=96", "stft.hop=48"]
+
+# --- One ear: longer training, a wider network, more recordings ---
+[[job]]
+name = "tcn_2mic_8ms_long"
+recordings = "twomic"
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.epochs=30"]
+
+[[job]]
+name = "tcn_2mic_8ms_wide_long"
+recordings = "twomic"
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.epochs=30", "tcn.channels=512"]
+
+[[job]]
+name = "tcn_3mic_behind_8ms_long"
+recordings = "twomic"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.epochs=30"]
+
+[[job]]
+name = "tcn_3mic_behind_8ms_wide_long"
+recordings = "twomic"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.epochs=30", "tcn.channels=512"]
+
+[[job]] # as many steps as tcn_3mic_behind_8ms_long, on twice the recordings
+name = "tcn_3mic_behind_8ms_moredata"
+recordings = "twomic_8000"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.epochs=15"]
+
+# --- With the penalty for wrong speech. It has not run with the real recognizer yet, so it comes late ---
+[[job]]
+name = "tcn_2mic_8ms_words"
+recordings = "twomic"
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "twomic.words_weight=1.0"]
+
+[[job]]
+name = "tcn_2mic_8ms_words_strong"
+recordings = "twomic"
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "twomic.words_weight=3.0"]
+
+# --- Does the stereo model still improve with four times the training? ---
+[[job]]
+name = "stereo_4mics_8ms_long"
+recordings = "stereo"
+settings = ["stereo.mics=[0,1]", "model.type='tcn'", "model.mask_bound=1.5", "tcn.channels=354", "stft.long_factor=0",
+            "stft.n_fft=128", "stft.hop=64", "train.epochs=40"]

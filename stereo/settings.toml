@@ -17,6 +17,8 @@ level_scale = 4.0 # typical size of the level difference's error, dB
 phase_scale = 0.2 # and of the phase difference's (1 - cos)
 scenes_dir = "data/stereo" # train-, val- and test-*.parquet, written by stereo/make_scenes.py
 output_dir = "runs/stereo" # used instead of train.output_dir
+resume = false # true: carry on a training that was cut off from its last finished epoch, kept in resume.pt in
+               # output_dir (about three times the model), which is deleted when the training is done
 
 [scene]
 # The simulated recordings stereo/make_scenes.py writes: a talker and noise in a room, heard by a head with the

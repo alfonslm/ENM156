@@ -28,6 +28,7 @@ from denoiser.pipeline import loss_fn, target_frames
 
 from .inputs import run_model
 from .model import CheckpointSaver, describe, load_checkpoint, make_model
+from .resume import Progress
 from .settings import load_settings
 from .target import training_target
 
@@ -169,7 +170,8 @@ def train(cfg):
     tr = cfg["train"]
     out_dir = resolve_path(cfg["twomic"]["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_output(out_dir / "log.txt", tr["init_from"])
+    progress = Progress(cfg["twomic"]["resume"], out_dir, cfg)
+    log_output(out_dir / "log.txt", progress.log or tr["init_from"])
     if tr["seed"] >= 0:
         random.seed(tr["seed"])
         torch.manual_seed(tr["seed"])
@@ -192,13 +194,15 @@ def train(cfg):
     opt, criterion = make_optimizer(model, tr), Loss(cfg, device)
     saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False, metric="val_loss")
     batches = range(0, len(scenes) - size + 1, size)
-    schedule, step = LrSchedule(tr, len(batches)), 0
-    for epoch in range(1, tr["epochs"] + 1):
+    schedule, order = LrSchedule(tr, len(batches)), list(range(len(scenes)))
+    done_before = progress.load(model, opt, saver, order)
+    step = done_before * len(batches)
+    for epoch in range(done_before + 1, tr["epochs"] + 1):
         model.train()
-        random.shuffle(scenes)
+        random.shuffle(order)
         sums, grad_norms, skipped = {}, [], 0
         for i in batches:
-            noisy, clean, target = batch_of(scenes[i:i + size], crop, device)
+            noisy, clean, target = batch_of([scenes[n] for n in order[i:i + size]], crop, device)
             noisy = swap_in_clean(noisy, clean, tr["clean_share"])
             lr = schedule.set(opt, step)
             step += 1
@@ -223,7 +227,10 @@ def train(cfg):
               + f"  val_loss={val_loss:.5f}  lr={lr:.1e}" + describe_grad_norms(grad_norms, tr["grad_clip"])
               + (f"  (skipped {skipped} non-finite batches)" if skipped else ""), flush=True)
         saver.epoch_done(model, cfg, epoch, val_loss)
+        if epoch < tr["epochs"]:
+            progress.save(model, opt, saver, order, epoch)
     saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], val_loss)
+    progress.finished()
 
 
 def main():

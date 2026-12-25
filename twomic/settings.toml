@@ -24,6 +24,8 @@ words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech reco
 words_scale = 1.0 # its typical size, nats per letter
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
+resume = false # true: carry on a training that was cut off from its last finished epoch, kept in resume.pt in
+               # output_dir (about three times the model), which is deleted when the training is done
 
 [scene]
 # The simulated recordings twomic/make_scenes.py writes: a talker and noise in
