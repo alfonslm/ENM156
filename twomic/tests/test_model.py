@@ -18,7 +18,7 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser import model as mono_model, pipeline  # noqa: E402
-from twomic.inputs import enhance, features, n_inputs  # noqa: E402
+from twomic.inputs import enhance, features, frame_by_frame, n_inputs, own_frames, passes  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
@@ -30,6 +30,7 @@ CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model
 MERGED = [CASES[0] + ["twomic.bands=8", "twomic.direction_bands=4"],
           CASES[3] + ["twomic.bands=16", "twomic.direction_bands=8"],
           CASES[2] + ["twomic.bands=8", "twomic.mics=[0]"], CASES[3] + ["twomic.bands=8", "twomic.mics=[0, 1, 2]"]]
+LOOP = [CASES[3] + ["twomic.loop=true"], CASES[1] + ["twomic.loop=true", "twomic.mics=[0]"]]
 THREE = [CASES[0] + ["twomic.mics=[0, 1, 2]"], CASES[3] + ["twomic.mics=[0, 1, 2]"]]
 
 
@@ -121,7 +122,7 @@ def loss_prefers_the_target():
     ok = True
     speech = torch.from_numpy(voice()).float()
     noisy = torch.stack([speech, speech]) + 0.1 * audio(len(speech), 3)
-    for case in (CASES[1], CASES[3], CASES[1] + ["twomic.snr_weight=1.0"]):
+    for case in (CASES[1], CASES[3], CASES[1] + ["twomic.snr_weight=1.0"], LOOP[0] + ["twomic.loop_passes=1"]):
         cfg = settings(case)
         model, criterion = make_model(cfg), Loss(cfg, "cpu")
         near, terms = criterion(model, noisy[None], enhance(model, noisy, cfg).detach()[None])
@@ -189,7 +190,7 @@ def target_is_a_mastered_voice():
 
 def later_sound_changes_nothing():
     ok = True
-    for case in CASES + MERGED:
+    for case in CASES + MERGED + LOOP:
         cfg = settings(case)
         model, mics = make_model(cfg).eval(), len(cfg["twomic"]["mics"])
         a, b = audio(mics=mics), audio(mics=mics)
@@ -201,10 +202,30 @@ def later_sound_changes_nothing():
     return ok
 
 
+def the_loop_hears_its_own_last_frame():
+    """Frame by frame: given back what the loop heard, a pass over the whole
+    clip gives the same output; and the passes of training get there too."""
+    ok = True
+    for case in (LOOP[0], LOOP[1]):
+        cfg = settings(case)
+        model, wavs = make_model(cfg).eval(), torch.stack([audio(3000), audio(3000, seed=1)])
+        with torch.no_grad():
+            spec, x = features(wavs, cfg)
+            pred, full = frame_by_frame(model, x, spec, cfg)
+            out = own_frames(pipeline.output_spec(pred, full, spec, cfg), cfg)
+            heard = full[..., x.shape[-1]:]
+            settled = passes(model, x, spec, cfg, x.shape[-2])[0]
+            first = passes(model, x, spec, cfg, 1)[0]
+        ok &= (full.shape[-1] == n_inputs(cfg) and torch.equal(heard[..., 1:, :], out[..., :-1, :])
+               and not heard[..., 0, :].any() and torch.allclose(model(full), pred, atol=1e-5)
+               and torch.allclose(settled, pred, atol=1e-4) and not torch.allclose(first, pred, atol=1e-3))
+    return ok
+
+
 def checkpoints_come_back():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
-        for case in CASES + MERGED:
+        for case in CASES + MERGED + LOOP:
             cfg = settings(case + ["scene.places=[0, 0.01, 0.02]"])
             model = make_model(cfg).eval()
             save_checkpoint(model, cfg, Path(tmp) / "m.pt")
@@ -276,6 +297,7 @@ CHECKS = {
     "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
     "loss: saying something else costs most": wrong_words_cost_most,
     "target: compressed, de-essed, same level": target_is_a_mastered_voice,
+    "loop: hears its own last frame, as training's passes": the_loop_hears_its_own_last_frame,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,
     "checkpoint: last epoch, best epoch, older files": last_epoch_and_older_files,
@@ -284,6 +306,7 @@ CHECKS = {
     "refused: learned filterbank": lambda: refused(["model.filterbank=x.pt", "model.output=mask"], "filterbank"),
     "refused: direction without its bands": lambda: refused(
         ["twomic.bands=8", "twomic.direction_bands=0"], "twomic.direction_bands"),
+    "refused: loop with bands": lambda: refused(["twomic.loop=true", "twomic.bands=8"], "twomic.loop"),
     "refused: bands without the level input": lambda: refused(
         MERGED[1] + ["model.mag_input=false"], "model.mag_input"),
     "refused: first microphone left out": lambda: refused(["twomic.mics=[1, 2]"], "twomic.mics"),
