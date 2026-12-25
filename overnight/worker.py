@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zipfile
@@ -22,11 +23,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SOUND = "https://github.com/microsoft/MS-SNSD"
 COPY_EVERY = 10 * 60  # seconds between copies of the unfinished training's state
+ROOM = {"ms-snsd": 3e9, "dns4": 5e9}  # bytes of memory that must be free to make recordings beside a training
 KEPT = ("resume.pt", "best.pt", "log.txt")
 
 
 def read_queue(path):
-    """[(name, trainer, make_scenes arguments, settings)], checked."""
+    """[(name, trainer, recordings, settings)], checked; recordings has the
+    make_scenes arguments and which speech and noise they are made from."""
     queue, jobs = tomllib.loads(Path(path).read_text()), []
     for job in queue.get("job", []):
         if job.keys() != {"name", "recordings", "settings"} or not re.fullmatch(r"\w+", str(job["name"])):
@@ -34,7 +37,10 @@ def read_queue(path):
         made = queue.get("recordings", {}).get(job["recordings"])
         if made is None or made["trainer"] not in ("twomic", "stereo"):
             raise SystemExit(f"{path}: {job['name']} wants recordings that aren't described: {job['recordings']}")
-        jobs.append((job["name"], made["trainer"], made["arguments"], job["settings"]))
+        made = {"sound": "ms-snsd", **made}
+        if made["sound"] not in ("ms-snsd", "dns4"):
+            raise SystemExit(f"{path}: {job['recordings']}: sound must be ms-snsd or dns4")
+        jobs.append((job["name"], made.pop("trainer"), made, job["settings"]))
     names = [name for name, *_ in jobs]
     if len(set(names)) < len(names):
         raise SystemExit(f"{path}: two jobs have the same name")
@@ -91,10 +97,22 @@ class State:
             self.folder.rmdir()
 
 
-def command(*args, cwd=None):
-    """Runs a command to its end and shows what it says."""
+def free_memory():
+    """Bytes, or 0 where the system doesn't say."""
+    try:
+        return next(int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                    if line.startswith("MemAvailable"))
+    except (OSError, StopIteration):
+        return 0
+
+
+def command(*args, cwd=None, running=None):
+    """Runs a command to its end and shows what it says. It is in the list
+    `running` meanwhile."""
     args = [str(a) for a in args]
     with subprocess.Popen(args, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as p:
+        if running is not None:
+            running.append(p)
         try:
             for line in p.stdout:
                 print(line, end="", flush=True)
@@ -109,6 +127,7 @@ class Worker:
     def __init__(self, out, work, hours, sound=None, queue=HERE / "queue.toml", repo=HERE.parent, copy_every=COPY_EVERY):
         self.out, self.work, self.repo, self.copy_every = Path(out), Path(work), Path(repo), copy_every
         self.jobs, self.sound = read_queue(queue), Path(sound) if sound else None
+        self.fetched, self.making, self.processes, self.ahead = set(), threading.Lock(), [], None
         self.started, self.ends = time.time(), time.time() + hours * 3600
         self.status = {name: "finished before" if self.finished(name) else "waiting" for name, *_ in self.jobs}
         self.work.mkdir(parents=True, exist_ok=True)
@@ -136,47 +155,84 @@ class Worker:
             command("git", "worktree", "add", "-q", "--force", "--detach", folder, commit, cwd=self.repo)
         return folder
 
-    def speech_and_noise(self):
+    def speech_and_noise(self, sound, code):
+        """The folders with the speech and the noise, fetched if this session hasn't yet."""
+        if sound == "dns4":
+            folder = self.work / "dns4"
+            if sound not in self.fetched:
+                shutil.rmtree(folder, ignore_errors=True)  # a download that was cut off
+                command(sys.executable, "-m", "twomic.get_dns4", folder, cwd=code, running=self.processes)
+                self.fetched.add(sound)
+            return folder / "speech", folder / "noise"
         if self.sound is None:
             folder = self.work / "ms-snsd"
-            shutil.rmtree(folder, ignore_errors=True)  # a download that was cut off
+            shutil.rmtree(folder, ignore_errors=True)
             command("git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse", SOUND, folder)
             command("git", "sparse-checkout", "set", "clean_train", "noise_train", cwd=folder)
             self.sound = folder
-        return self.sound
+        return self.sound / "clean_train", self.sound / "noise_train"
 
-    def recordings(self, trainer, arguments, code):
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True, capture_output=True,
+                              check=True).stdout.strip()
+
+    def make_ahead(self, number):
+        """While model `number` trains, makes the next recordings the list
+        needs, if there is memory for it: they need no GPU, whose time is short."""
+        if self.ahead and self.ahead.is_alive():
+            return
+        listed = self.work / "recordings.json"
+        made, code = json.loads(listed.read_text()) if listed.exists() else [], self.code(self.head())
+        for name, trainer, made_from, _ in self.jobs[number:]:
+            if self.finished(name) or [trainer, made_from, code.name] in made:
+                continue
+            if free_memory() >= ROOM[made_from["sound"]]:
+                self.ahead = threading.Thread(target=self.try_recordings, args=(trainer, made_from, code), daemon=True)
+                self.ahead.start()
+            return
+
+    def try_recordings(self, *args):
+        try:
+            self.recordings(*args)
+        except (RuntimeError, OSError) as e:
+            print(f"Making recordings ahead: {e}. They are made again when it's their turn.", flush=True)
+
+    def recordings(self, *args):
+        with self.making:  # waits for those being made ahead
+            return self.make_recordings(*args)
+
+    def make_recordings(self, trainer, made_from, code):
         """The folder with the recordings, made if this session hasn't yet."""
         listed = self.work / "recordings.json"
         made = json.loads(listed.read_text()) if listed.exists() else []
-        key = [trainer, arguments, code.name]
+        key = [trainer, made_from, code.name]
         if key not in made:
-            sound, folder = self.speech_and_noise(), self.work / f"recordings-{len(made)}"
+            folder = self.work / f"recordings-{len(made)}"
+            speech, noise = self.speech_and_noise(made_from["sound"], code)
             shutil.rmtree(folder, ignore_errors=True)
-            command(sys.executable, "-m", f"{trainer}.make_scenes", folder, "train", *arguments,
-                    "--speech", sound / "clean_train", "--noise", sound / "noise_train", cwd=code)
+            command(sys.executable, "-m", f"{trainer}.make_scenes", folder, "train", *made_from["arguments"],
+                    "--speech", speech, "--noise", noise, cwd=code, running=self.processes)
             made.append(key)
             listed.write_text(json.dumps(made))
         return self.work / f"recordings-{made.index(key)}"
 
-    def train(self, number, name, trainer, arguments, settings):
+    def train(self, number, name, trainer, made_from, settings):
         """Trains one model, from its kept state if there is one. Returns
         whether it is finished; False means the time was up."""
         state, here = State(self.out / "unfinished" / name), self.work / "training" / name
-        about = {"trainer": trainer, "recordings": arguments, "settings": settings}
+        about = {"trainer": trainer, "recordings": made_from, "settings": settings}
         before = json.loads(state.about.read_text() or "{}") if state.about.exists() else {}
         commit = before.pop("commit", None)
         if before != about or not state.epoch(state.best()):
             if before and before != about:
                 print(f"{name}: its settings changed, so it starts over")
             state.clear()
-            commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True, capture_output=True,
-                                    check=True).stdout.strip()
+            commit = self.head()
             state.folder.mkdir(parents=True, exist_ok=True)
             state.about.write_text(json.dumps(about | {"commit": commit}))
         self.report(name, "making its recordings")
         code = self.code(commit)  # an unfinished training goes on with the code it began with
-        data = self.recordings(trainer, arguments, code)
+        data = self.recordings(trainer, made_from, code)
         shutil.rmtree(here, ignore_errors=True)
         here.mkdir(parents=True)
         if done := state.restore(here):
@@ -194,6 +250,7 @@ class Worker:
                     epoch, last = int(line.split()[1]), line.strip()
                     times.append(time.time())
                     self.say_time(number, times)
+                    self.make_ahead(number)
                 elif line.strip() == "saved resume.pt":
                     up = time.time() >= self.ends
                     if up or time.time() - copied >= self.copy_every:
@@ -242,6 +299,13 @@ class Worker:
         (folder / "unfinished.pt").rename(folder / "model.pt")
 
     def run(self):
+        try:
+            self.run_all()
+        finally:
+            for p in self.processes:
+                p.kill()
+
+    def run_all(self):
         self.report()
         for number, (name, *job) in enumerate(self.jobs, 1):
             if self.finished(name):

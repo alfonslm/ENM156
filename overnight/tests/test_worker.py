@@ -13,9 +13,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest.mock
 from pathlib import Path
 
 import numpy as np
+import pyarrow.parquet as pq
 import soundfile as sf
 import torch
 
@@ -61,13 +63,13 @@ def sounds(tmp, rng):
         sf.write(tmp / "sound/noise_train" / f"fan_{n}.wav", 0.05 * rng.normal(size=20 * SR), SR)
 
 
-def worker(tmp, out, jobs, hours=1.0, **options):
+def worker(tmp, out, jobs, hours=1.0, work="work", **options):
     """A worker on `jobs`, {name: (trainer, settings)}; it uses the code as it is here, committed or not."""
     lines = [f"[recordings.{kind}]\ntrainer = '{kind}'\narguments = {json.dumps(SCENES)}" for kind in KINDS]
     lines += [f"[[job]]\nname = '{name}'\nrecordings = '{kind}'\nsettings = {json.dumps(TINY + sets)}"
               for name, (kind, sets) in jobs.items()]
     (tmp / "queue.toml").write_text("\n".join(lines))
-    w = Worker(tmp / out, tmp / "work", hours, sound=tmp / "sound", queue=tmp / "queue.toml", **options)
+    w = Worker(tmp / out, tmp / work, hours, sound=tmp / "sound", queue=tmp / "queue.toml", **options)
     w.code = lambda commit: ROOT
     return w
 
@@ -84,7 +86,7 @@ def same_after_a_cut(tmp, rng):
 
     for label, kind, extra in (("one", "twomic", []), ("loop", "twomic", ["twomic.loop=true"]), ("both", "stereo", [])):
         package, folder = KINDS[kind], []
-        quietly(lambda: folder.append(w.recordings(kind, SCENES, ROOT)))
+        quietly(lambda: folder.append(w.recordings(kind, {"sound": "ms-snsd", "arguments": SCENES}, ROOT)))
         cfg = {name: package.settings.load_settings([*TINY, *extra, "train.epochs=6", f"{kind}.scenes_dir={folder[0]}",
                                                      f"{kind}.output_dir={tmp / label / name}", f"{kind}.resume=true"])
                for name in ("whole", "cut")}
@@ -127,7 +129,7 @@ def other_settings_refused(tmp, rng):
 def two_nights(tmp, rng):
     """The first night ends after one round, the second carries on and finishes the list, the third has nothing to do."""
     jobs = {"one": ("twomic", ["train.epochs=4"]), "two": ("stereo", ["train.epochs=2"])}
-    first = worker(tmp, "nights", jobs)
+    first = worker(tmp, "nights", jobs, work="nights-work")
     train = first.train
 
     def nearly_morning(*args):
@@ -139,13 +141,14 @@ def two_nights(tmp, rng):
     kept = State(tmp / "nights/unfinished/one")
     ok = 1 <= kept.epoch(kept.best()) < 4 and "stopped, time was up" in first.status["one"] and first.status["two"] == "waiting"
     ok &= not (tmp / "nights/one/model.pt").exists()
-    second = worker(tmp, "nights", jobs)
+    ok &= first.ahead is not None  # the second job's recordings were begun beside the first's training
+    second = worker(tmp, "nights", jobs, work="nights-work")
     said = quietly(second.run)
     ok &= "rounds were done before" in said and all(s.startswith("finished: epoch") for s in second.status.values())
     ok &= all((tmp / "nights" / n / f).exists() for n in jobs for f in ("model.pt", "best.pt", "log.txt"))
     ok &= not list((tmp / "nights/unfinished").iterdir())
     ok &= (tmp / "nights/one/log.txt").read_text().count("\nepoch") == 4
-    third = worker(tmp, "nights", jobs)
+    third = worker(tmp, "nights", jobs, work="nights-work")
     return ok and quietly(third.run).count("already trained") == 2
 
 
@@ -222,6 +225,31 @@ def finished_elsewhere(tmp, rng):
     return (tmp / "elsewhere/job/model.pt").read_text() == "theirs"
 
 
+def other_sound(tmp, rng):
+    """DNS-4's sounds are fetched once, and the recordings are made from them."""
+    w, ran = worker(tmp, "sound", {}), []
+    with unittest.mock.patch("overnight.worker.command", lambda *a, cwd, running: ran.append([str(x) for x in a[2:]])):
+        folders = [w.recordings("twomic", {"sound": "dns4", "arguments": ["--count", n]}, ROOT) for n in ("1", "2", "1")]
+    dns4 = str(tmp / "work" / "dns4")
+    return ([a[0] for a in ran] == ["twomic.get_dns4", "twomic.make_scenes", "twomic.make_scenes"] and ran[0][1] == dns4
+            and ran[1][-4:] == ["--speech", dns4 + "/speech", "--noise", dns4 + "/noise"]
+            and folders[0] == folders[2] != folders[1])
+
+
+def fewer_of_more(tmp, rng):
+    """The first scenes of a longer set are those of a shorter one, so the queue can share it."""
+    w, same = worker(tmp, "prefix", {}), []
+    for kind in KINDS:
+        rows = []
+        for n in ("4", "9"):
+            made_from = {"sound": "ms-snsd", "arguments": ["--count", n, *SCENES[2:]]}
+            quietly(lambda: rows.append(w.recordings(kind, made_from, ROOT)))
+        short, long = ([r for f in sorted(folder.glob("train-*.parquet")) for r in pq.read_table(f).to_pylist()] for folder in rows)
+        vals = [[r for f in sorted(folder.glob("val-*.parquet")) for r in pq.read_table(f).to_pylist()] for folder in rows]
+        same.append(len(short) == 4 and short == long[:4] and vals[0] == vals[1])
+    return all(same)
+
+
 def the_queue(tmp, rng):
     """queue.toml's jobs are well formed and their settings exist."""
     jobs = read_queue(ROOT / "overnight" / "queue.toml")
@@ -240,6 +268,8 @@ CHECKS = {
     "the code of a commit": code_of_a_commit,
     "a damaged state": damaged_state,
     "finished by another session": finished_elsewhere,
+    "other sound": other_sound,
+    "a part of more recordings": fewer_of_more,
     "queue.toml": the_queue,
 }
 

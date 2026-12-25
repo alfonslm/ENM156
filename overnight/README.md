@@ -11,6 +11,10 @@ choose **Runtime > Run all**, sign in and allow Google Drive. It then trains the
 | `worker.py` | makes the recordings, trains, saves and carries on |
 | `tests/test_worker.py` | tiny trainings on made-up sound, with cuts in them |
 
+Making 8000 recordings takes about 40 minutes on Colab's two processor cores (0.28 s each, measured on a machine
+without a GPU). Only the first model waits for them: later ones are made while a model trains, if memory allows.
+Recordings are made from MS-SNSD, or from a part of DNS-4 with `sound = "dns4"` (`twomic/get_dns4.py`).
+
 ## What is on Drive
 
 In `denoiser-models`, where the other notebooks save too:
