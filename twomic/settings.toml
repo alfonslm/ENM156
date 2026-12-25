@@ -4,6 +4,8 @@
 
 [twomic]
 mics = 2 # microphones the model listens to; 1 = only the first, the project's normal input, to compare with
+bands = 0 # merge the level inputs into about this many bands, narrow at low frequencies; 0 = every STFT bin
+direction_bands = 8 # with bands above 0: bands the microphones' time difference is merged into
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
 

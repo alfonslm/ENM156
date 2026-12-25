@@ -1,13 +1,76 @@
-"""The project's networks with a wider first layer for the second microphone, and their checkpoints."""
+"""
+The project's networks with a wider first layer for the second microphone, and
+their checkpoints. With twomic.bands the network sees the levels and the
+direction merged into a few bands, narrow at low frequencies and wide at high
+ones, instead of every STFT bin; the frames twomic/inputs.py makes and the
+output stay as they are.
+"""
 import copy
 
 import torch
 import torch.nn as nn
 
-from denoiser import model as mono
+from denoiser import model as mono, pipeline
 from denoiser.config import MODEL_SECTIONS, merge
 
 from .inputs import n_inputs
+
+
+def band_matrix(n_freq, bands, sr):
+    """(n_freq, at most `bands`) of 0 and 1: the band each bin belongs to. The
+    bands are equally wide on the mel scale; those narrower than a bin drop out."""
+    mel = torch.log1p(torch.linspace(0, sr / 2, n_freq, dtype=torch.float64) / 700)
+    band = (mel / mel[-1] * bands).long().clamp(max=bands - 1)
+    return nn.functional.one_hot(band.unique(return_inverse=True)[1]).float()
+
+
+class MergedBands(nn.Module):
+    """A network behind a merge of its input frames. A band's level is the
+    log1p of the root of its bins' summed power, and its direction the phase of
+    their summed cross-spectrum, so loud bins count most. The second
+    microphone's levels are left out. A complex mask's noisy spectrum, which
+    the output needs bin by bin, is passed on as it is."""
+
+    def __init__(self, cfg, build):
+        super().__init__()
+        own, sr, self.n_freq = cfg["twomic"], cfg["data"]["sample_rate"], pipeline.n_freq(cfg)
+        self.spectrum = 2 * self.n_freq if pipeline.is_complex(cfg) else 0
+        self.levels = 2 if cfg["stft"]["long_factor"] else 1
+        self.register_buffer("bands", band_matrix(self.n_freq, own["bands"], sr), persistent=False)
+        size = self.spectrum + self.levels * self.bands.shape[1]
+        two = own["mics"] == 2
+        self.register_buffer("direction_bands", band_matrix(self.n_freq, own["direction_bands"], sr) if two else None,
+                             persistent=False)
+        size += 2 * self.direction_bands.shape[1] if two else 0
+        self.model = build(size)
+        self.context = self.model.context
+
+    def merge(self, x):
+        spectrum, x = x[..., :self.spectrum], x[..., self.spectrum:]
+        parts = x.split(self.n_freq, dim=-1)
+        mags = [torch.expm1(part) for part in parts[:self.levels]]
+        out = [spectrum] + [torch.log1p((mag ** 2 @ self.bands).sqrt()) for mag in mags]
+        if self.direction_bands is not None:
+            second, cos, sin = parts[self.levels:]
+            weight = mags[0] * torch.expm1(second)
+            real, imag = weight * cos @ self.direction_bands, weight * sin @ self.direction_bands
+            size = torch.sqrt(real ** 2 + imag ** 2).clamp(min=1e-12)
+            out += [real / size, imag / size]
+        return torch.cat(out, dim=-1)
+
+    def forward(self, x):
+        return self.model(self.merge(x))
+
+    def forward_valid(self, x):
+        return self.model.forward_valid(self.merge(x))
+
+
+def check_bands(cfg):
+    own = cfg["twomic"]
+    if own["mics"] == 2 and own["direction_bands"] < 1:
+        raise SystemExit("twomic.bands needs twomic.direction_bands above 0, to compare the microphones by")
+    if pipeline.is_complex(cfg) and not cfg["model"]["mag_input"]:
+        raise SystemExit("twomic.bands merges the level input, so it needs model.mag_input = true")
 
 
 def make_model(cfg):
@@ -18,25 +81,39 @@ def make_model(cfg):
         raise SystemExit('model.type = "snn" is trained with train_pesq.py, on one microphone')
     if cfg["model"]["filterbank"]:
         raise SystemExit("model.filterbank has no phase to compare two microphones by; it must be empty here")
+    if cfg["twomic"]["bands"]:
+        check_bands(cfg)
+        return MergedBands(cfg, lambda size: with_inputs(size, cfg))
+    return mono.make_model(cfg) if mics == 1 else with_inputs(n_inputs(cfg), cfg)
+
+
+def with_inputs(size, cfg):
+    """The project's network with a first layer for `size` inputs."""
     model = mono.make_model(cfg)
-    if mics == 2:
-        if kind == "tcn":
-            model.inp = nn.Conv1d(n_inputs(cfg), model.inp.out_channels, 1)
-        else:
-            model.net[0] = nn.Linear(n_inputs(cfg), model.net[0].out_features)
+    if mono.model_type(cfg) == "tcn":
+        model.inp = nn.Conv1d(size, model.inp.out_channels, 1)
+    else:
+        model.net[0] = nn.Linear(size, model.net[0].out_features)
     return model
 
 
 def describe(cfg):
-    one = mono.describe_model(cfg)
-    if cfg["twomic"]["mics"] == 1:
+    own, one = cfg["twomic"], mono.describe_model(cfg)
+    if own["bands"]:
+        model = make_model(cfg)
+        size = model.merge(torch.zeros(1, n_inputs(cfg))).shape[-1]
+        one = f"{size} inputs merged into bands: {one}"
+    elif own["mics"] == 2:
+        one = f"{n_inputs(cfg)} inputs: {one}"
+    if own["mics"] == 1:
         return f"one microphone: {one}"
-    return f"two microphones {cfg['scene']['spacing'] * 1000:.1f} mm apart, {n_inputs(cfg)} inputs: {one}"
+    return f"two microphones {cfg['scene']['spacing'] * 1000:.1f} mm apart, {one}"
 
 
 def save_checkpoint(model, cfg, path):
     """As the project's, plus the microphones and the scenes the model was trained for."""
-    config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {"twomic": {"mics": cfg["twomic"]["mics"]}}
+    config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {
+        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands")}}
     torch.save({"config": config, "state_dict": model.state_dict()}, path)
 
 

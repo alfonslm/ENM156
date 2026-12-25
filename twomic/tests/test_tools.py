@@ -124,12 +124,16 @@ def scoring(tmp, rng):
     perfect = evaluate.score(torch.from_numpy(speech(rng)), torch.from_numpy(speech(rng)), load_settings())
     clean = torch.from_numpy(speech(rng))
     same = evaluate.score(clean, clean, load_settings())
+    noise = torch.randn(len(clean))
+    noise *= clean.norm() / noise.norm() * 10 ** (3 / 20)  # 3 dB louder than the talker
+    loud = evaluate.score(clean, clean + noise, load_settings())
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         results = evaluate.main(["--model", str(tmp / "run" / "model.pt"), "--split", "test",
                                  "--set", f"twomic.scenes_dir={tmp / 'scenes'}", "--set", "data.device=cpu"])
     (noisy, model) = results.values()
-    return same["error"] == 0 < perfect["error"] and same["si_sdr"] > 60 and model["error"] < noisy["error"] and (
+    return same["error"] == 0 < perfect["error"] and same["si_sdr"] > 60 and (
+        abs(loud["snr"] + 3) < 0.01) and model["error"] < noisy["error"] and (
         "noisy" in out.getvalue())
 
 

@@ -1,9 +1,9 @@
 """
 Checks what the two-microphone model gets and gives: that microphone 0's part
 of the input is exactly the project's own input, that the added phase
-difference is the arrival time's, that training crops equal whole clips, that
-no output depends on later sound, and that checkpoints come back the same.
-Runs on random audio.
+difference is the arrival time's, what merged bands hold, that training crops
+equal whole clips, that no output depends on later sound, and that checkpoints
+come back the same. Runs on random audio.
 
   .venv/bin/python twomic/tests/test_model.py
 """
@@ -17,13 +17,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from denoiser import model as mono_model, pipeline  # noqa: E402
 from denoiser.data import epoch_crops  # noqa: E402
 from twomic.inputs import enhance, features, n_inputs  # noqa: E402
-from twomic.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
+from twomic.model import band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.train import crop_batch, stack_scenes  # noqa: E402
 
 SMALL = ["tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
          ["model.type=tcn", "model.output=mask"], ["model.type=tcn", "model.output=complex_mask", "stft.hop=64"]]
+MERGED = [CASES[0] + ["twomic.bands=8", "twomic.direction_bands=4"],
+          CASES[3] + ["twomic.bands=16", "twomic.direction_bands=8"],
+          CASES[2] + ["twomic.bands=8", "twomic.mics=1"]]
 
 
 def settings(case):
@@ -58,12 +61,43 @@ def phase_difference_is_the_delay():
     return ((torch.atan2(sin, cos) + 0.25 * band)[:, 4:60].median(0).values.abs().max() < 0.02).item()
 
 
+def bands_cover_every_bin_once():
+    ok = True
+    for n_freq, wanted in ((65, 8), (65, 32), (49, 32), (257, 32)):
+        m = band_matrix(n_freq, wanted, 16000)
+        widths = m.sum(0)
+        ok &= (torch.equal(m.sum(1), torch.ones(n_freq)) and widths.min() >= 1 and m.shape[1] <= wanted
+               and widths[0] <= widths[-1] and torch.equal(m.argmax(1), m.argmax(1).sort().values))
+    return bool(ok) and band_matrix(65, 8, 16000).shape[1] == 8
+
+
+def merged_bands_hold_the_power_and_the_direction():
+    """What reaches the network, against the same worked out from the spectra."""
+    ok, wavs = True, audio()
+    for case in MERGED:
+        cfg = settings(case)
+        x = features(wavs, cfg)[1]
+        got = make_model(cfg).merge(x)
+        n_fft, stft = cfg["stft"]["n_fft"], cfg["stft"]
+        first, second = (pipeline.analysis(w, n_fft, stft).T for w in wavs)
+        bands = band_matrix(65, cfg["twomic"]["bands"], 16000)
+        level = torch.log1p((first.abs() ** 2 @ bands).sqrt())
+        parts = [x[..., :130]] if cfg["model"]["output"] == "complex_mask" else []
+        parts += [level, torch.log1p((pipeline.long_mag(wavs[0], cfg) ** 2 @ bands).sqrt())]
+        if cfg["twomic"]["mics"] == 2:
+            cross = (second * first.conj()) @ band_matrix(65, cfg["twomic"]["direction_bands"], 16000).to(first.dtype)
+            parts += [cross.real / cross.abs(), cross.imag / cross.abs()]
+        want = torch.cat(parts, dim=-1)
+        ok &= got.shape == want.shape and (got[20:-20] - want[20:-20]).abs().max() < 1e-3
+    return bool(ok)
+
+
 def crops_equal_whole_clips():
     ok = True
     scenes = [(torch.randint(-3000, 3000, (n, 2)).numpy() / 32768, torch.randint(-3000, 3000, (n,)).numpy() / 32768)
               for n in (6000, 4000, 9000)]
     scenes = [(n.astype("float32"), c.astype("float32")) for n, c in scenes]
-    for case in CASES:
+    for case in CASES + MERGED:
         cfg = settings(case)
         model = make_model(cfg).eval()
         history = model.context - 1
@@ -82,7 +116,7 @@ def crops_equal_whole_clips():
 
 def later_sound_changes_nothing():
     ok = True
-    for case in CASES:
+    for case in CASES + MERGED:
         cfg = settings(case)
         model = make_model(cfg).eval()
         a, b = audio(), audio()
@@ -97,7 +131,7 @@ def later_sound_changes_nothing():
 def checkpoints_come_back():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
-        for case in CASES:
+        for case in CASES + MERGED:
             cfg = settings(case + ["scene.spacing=0.02"])
             model = make_model(cfg).eval()
             save_checkpoint(model, cfg, Path(tmp) / "m.pt")
@@ -135,12 +169,18 @@ def refused(case, *words):
 CHECKS = {
     "input: microphone 0's part is the project's own": first_microphone_is_the_projects_input,
     "input: phase difference is the arrival time's": phase_difference_is_the_delay,
+    "bands: every bin in one, narrower at low frequencies": bands_cover_every_bin_once,
+    "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
     "training crops equal whole clips": crops_equal_whole_clips,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,
     "one-microphone model is a normal one": one_microphone_model_is_a_normal_model,
     "refused: spiking network": lambda: refused(["model.type=snn"], "snn"),
     "refused: learned filterbank": lambda: refused(["model.filterbank=x.pt", "model.output=mask"], "filterbank"),
+    "refused: direction without its bands": lambda: refused(
+        ["twomic.bands=8", "twomic.direction_bands=0"], "twomic.direction_bands"),
+    "refused: bands without the level input": lambda: refused(
+        MERGED[1] + ["model.mag_input=false"], "model.mag_input"),
     "refused: 3 microphones": lambda: refused(["twomic.mics=3"], "twomic.mics"),
 }
 

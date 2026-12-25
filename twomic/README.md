@@ -47,6 +47,16 @@ From the repository's root, with the setup of the root `README.md`:
 .venv/bin/python twomic/tests/test_tools.py
 ```
 
+**Fewer inputs:** `--set twomic.bands=32` merges the levels the network sees
+into about 32 bands, narrow at low frequencies and wide at high ones, and the
+direction into `twomic.direction_bands` (8). With two microphones that is 74
+inputs instead of 325. The output still has every frequency bin.
+
+`evaluate.py` lists the error training minimizes, the SNR and SI-SDR of the
+sound, PESQ and STOI. For another test, such as speech at -3 dB in two to four
+mixed noises, make scenes with
+`--set scene.snr=[-3,-3] --set scene.point_noises=[1,3]`.
+
 Settings: `twomic/settings.toml`, plus `[stft]`, `[model]`, `[tcn]` and
 `[train]` of `config.toml` (`train.output_dir` is replaced by
 `twomic.output_dir`). `--set` works for both.

@@ -26,6 +26,10 @@ from .settings import load_settings
 from .train import as_float, load_scenes
 
 
+def snr(clean, est):
+    return 10 * torch.log10((clean @ clean) / ((est - clean) @ (est - clean) + 1e-12)).item()
+
+
 def si_sdr(clean, est):
     target = (est @ clean) / (clean @ clean) * clean
     return 10 * torch.log10((target @ target) / ((est - target) @ (est - target) + 1e-12)).item()
@@ -34,7 +38,7 @@ def si_sdr(clean, est):
 def score(clean, est, cfg):
     a, b = (torch.log1p(analysis(w, cfg["stft"]["n_fft"], cfg["stft"]).abs()) for w in (clean, est))
     perceived = score_pair(clean.numpy(), est.numpy())
-    return {"error": (a - b).pow(2).mean().item(), "si_sdr": si_sdr(clean, est),
+    return {"error": (a - b).pow(2).mean().item(), "snr": snr(clean, est), "si_sdr": si_sdr(clean, est),
             "pesq": perceived["pesq"], "stoi": perceived["stoi"]}
 
 
@@ -61,9 +65,9 @@ def main(argv=None):
     means = {name: {m: float(np.nanmean([r[m] for r in rs])) for m in rs[0]} for name, rs in rows.items()}
     print(f"{len(scenes)} {args.split} scenes")
     width = max(len(name) for name in means) + 2
-    print(f"{'':{width}s}{'error':>10s}{'SI-SDR':>9s}{'PESQ':>8s}{'STOI':>8s}")
+    print(f"{'':{width}s}{'error':>10s}{'SNR':>8s}{'SI-SDR':>9s}{'PESQ':>8s}{'STOI':>8s}")
     for name, m in means.items():
-        print(f"{name:{width}s}{m['error']:10.5f}{m['si_sdr']:9.2f}{m['pesq']:8.3f}{m['stoi']:8.3f}")
+        print(f"{name:{width}s}{m['error']:10.5f}{m['snr']:8.2f}{m['si_sdr']:9.2f}{m['pesq']:8.3f}{m['stoi']:8.3f}")
     return means
 
 
