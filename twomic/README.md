@@ -47,6 +47,10 @@ From the repository's root, with the setup of the root `README.md`:
 .venv/bin/python -m twomic.make_scenes data/scenes test --count 200 --speech other_speech/ --noise other_noise/
 .venv/bin/python -m twomic.make_scenes data/scenes train --count 4000        # from VoiceBank-DEMAND
 
+# or from a small part of DNS-4 (6 GB to download, about 4 GB kept)
+.venv/bin/python -m twomic.get_dns4 data/dns4
+.venv/bin/python -m twomic.make_scenes data/scenes train --count 8000 --speech data/dns4/speech --noise data/dns4/noise
+
 # train and score
 .venv/bin/python -m twomic.train --set stft.n_fft=128 --set stft.hop=64
 .venv/bin/python -m twomic.evaluate --model runs/twomic/model.pt --model runs/default/model.pt
@@ -126,6 +130,7 @@ microphones:
 |---|---|
 | `settings.toml`, `settings.py` | microphones, scenes |
 | `scene.py` | the simulated rooms, noise and microphones |
+| `get_dns4.py` | fetches a small part of the DNS-4 speech and noise, for `make_scenes.py` |
 | `make_scenes.py` | writes scenes as parquet files, from WAV folders or VoiceBank-DEMAND |
 | `target.py` | the compressor and de-esser of the training target |
 | `inputs.py` | what the model sees |
