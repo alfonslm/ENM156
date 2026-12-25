@@ -74,7 +74,7 @@ def check_bands(cfg):
 
 
 def make_model(cfg):
-    mics, kind = cfg["twomic"]["mics"], mono.model_type(cfg)
+    mics, kind = cfg["twomic"]["mics"], cfg["model"]["type"]
     if mics not in (1, 2):
         raise SystemExit(f"twomic.mics must be 1 or 2, got {mics!r}")
     if kind == "snn":
@@ -90,7 +90,7 @@ def make_model(cfg):
 def with_inputs(size, cfg):
     """The project's network with a first layer for `size` inputs."""
     model = mono.make_model(cfg)
-    if mono.model_type(cfg) == "tcn":
+    if cfg["model"]["type"] == "tcn":
         model.inp = nn.Conv1d(size, model.inp.out_channels, 1)
     else:
         model.net[0] = nn.Linear(size, model.net[0].out_features)
@@ -110,11 +110,12 @@ def describe(cfg):
     return f"two microphones {cfg['scene']['spacing'] * 1000:.1f} mm apart, {one}"
 
 
-def save_checkpoint(model, cfg, path):
+def save_checkpoint(model, cfg, path, **info):
     """As the project's, plus the microphones and the scenes the model was trained for."""
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {
-        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands")}}
-    torch.save({"config": config, "state_dict": model.state_dict()}, path)
+        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands")},
+        "data": {"sample_rate": cfg["data"]["sample_rate"]}}
+    mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 
 
 def load_checkpoint(path, cfg, device):
@@ -123,14 +124,28 @@ def load_checkpoint(path, cfg, device):
     cfg = copy.deepcopy(cfg)
     if "twomic" not in checkpoint.get("config", {}):
         cfg["twomic"]["mics"] = 1
-        return mono.load_checkpoint(path, cfg, device)
-    merge(cfg, checkpoint["config"])
+        return mono.load_checkpoint(path, cfg, device, checkpoint=checkpoint)
+    stored = mono.stored_defaults(checkpoint["config"])
+    trained_at = stored.pop("data", {}).get("sample_rate", cfg["data"]["sample_rate"])
+    if trained_at != cfg["data"]["sample_rate"]:
+        raise SystemExit(f"{path} was trained at {trained_at} Hz, configured {cfg['data']['sample_rate']} Hz")
+    merge(cfg, stored)
     model = make_model(cfg)
     model.load_state_dict(checkpoint["state_dict"])
     return model.to(device), cfg
 
 
 class CheckpointSaver(mono.CheckpointSaver):
-    def _save(self, model, cfg, path):
-        save_checkpoint(model, cfg, path)
+    """The project's, writing the checkpoints with save_checkpoint above."""
+
+    def _save(self, model, cfg, path, epoch, score):
+        save_checkpoint(model, cfg, path, epoch=epoch, **{self.metric: score})
+        self.last = (epoch, path)
         print(f"  saved {path.name}")
+
+    def finish(self, model, cfg, path, epoch, score):
+        if self.last is None:  # the last epoch isn't in a checkpoint yet
+            save_checkpoint(model, cfg, path, epoch=epoch, **{self.metric: score})
+            print(f"Saved model to {path}")
+        else:
+            super().finish(model, cfg, path, epoch, score)

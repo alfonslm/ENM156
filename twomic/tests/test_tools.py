@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 import soundfile as sf
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import ParquetWriter  # noqa: E402
 from twomic import denoise, evaluate, make_scenes  # noqa: E402
 from twomic.model import load_checkpoint, make_model  # noqa: E402
@@ -106,7 +106,8 @@ def training(tmp, rng):
     """It learns, and leaves a model that loads with its settings."""
     cfg = load_settings([f"twomic.scenes_dir={tmp / 'scenes'}", f"twomic.output_dir={tmp / 'run'}",
                          "model.output=mask", "model.hidden=[32]", "train.epochs=6", "train.crop_frames=20",
-                         "train.batch_size=200", "train.seed=0", "data.device=cpu"])
+                         "train.batch_size=200", "train.seed=0", "train.warmup_steps=0",  # there are only some 40 batches
+                         "data.device=cpu"])
     out, err = sys.stdout, sys.stderr
     try:
         quietly(train, cfg)

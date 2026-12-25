@@ -5,7 +5,7 @@ normal model sees, it gets the second microphone's levels and, per frequency
 band, how much later the sound arrived there. That tells it which direction
 each band's sound came from, which a single microphone can't.
 
-Everything here is new code that uses `denoiser/` without changing it. The
+Everything here is new code that uses `src/denoiser/` without changing it. The
 second microphone is extra *input to the model*; nothing is subtracted or
 combined before it.
 
@@ -38,7 +38,8 @@ From the repository's root, with the setup of the root `README.md`:
 .venv/bin/python -m twomic.make_scenes data/scenes train --count 4000        # from VoiceBank-DEMAND
 
 # train and score
-.venv/bin/python -m twomic.train --set model.output=mask --set model.type=tcn --set train.crop_frames=200
+.venv/bin/python -m twomic.train                                             # config.toml's settings
+.venv/bin/python -m twomic.train --set model.type=tcn --set train.crop_frames=200 --set train.batch_size=1600
 .venv/bin/python -m twomic.evaluate --model runs/twomic/model.pt --model twomic/models/two_mics_tcn.pt
 
 # tests (no dataset)
@@ -49,8 +50,13 @@ From the repository's root, with the setup of the root `README.md`:
 
 **Fewer inputs:** `--set twomic.bands=32` merges the levels the network sees
 into about 32 bands, narrow at low frequencies and wide at high ones, and the
-direction into `twomic.direction_bands` (8). With two microphones that is 74
-inputs instead of 325. The output still has every frequency bin.
+direction into `twomic.direction_bands` (8). With `model.output=mask` that is 48
+inputs instead of 1028. A complex mask, the default output, also needs the
+first microphone's full spectrum, so there it is 562 instead of 1542. The
+output still has every frequency bin.
+
+**Delay:** `config.toml`'s frames of 512 samples delay the sound by 32 ms. For
+8 ms, train with `--set stft.n_fft=128 --set stft.hop=64`.
 
 `evaluate.py` lists the error training minimizes, the SNR and SI-SDR of the
 sound, PESQ and STOI. For another test, such as speech at -3 dB in two to four
@@ -59,7 +65,8 @@ mixed noises, make scenes with
 
 Settings: `twomic/settings.toml`, plus `[stft]`, `[model]`, `[tcn]` and
 `[train]` of `config.toml` (`train.output_dir` is replaced by
-`twomic.output_dir`). `--set` works for both.
+`twomic.output_dir`). `--set` works for both; a `--config` file can only hold
+`config.toml`'s.
 
 ## The simulated sound
 
@@ -98,3 +105,5 @@ microphones:
   possible, but there is no streaming version yet.
 - `mlp` and `tcn` only (no spiking network, no learned filterbank), and
   `train.clean_share` isn't used.
+- Trained on the error of the spectrum only, like the deprecated
+  `src/train.py`: `src/train_pesq.py`'s PESQ and STOI losses aren't used.
