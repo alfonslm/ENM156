@@ -10,9 +10,27 @@ changing them.
 
 ## Results
 
-Not measured yet: no model has been trained in full. See "Comparison" for what
-will be. The goal is the speech clarity (ESTOI) that untouched sound has at 20 dB
-SNR: 0.92 on 200 test scenes like those below, against 0.38 at their own -3 dB.
+200 simulated test scenes at -3 dB, with talkers and noises that no model was
+trained on; mean of both ears. ESTOI is the speech clarity the models are judged by. One
+training run each, so small differences between models could be chance.
+
+| | ESTOI, 8 ms | ESTOI, 6 ms | SNR, 8 ms | level error between the ears, 8 ms | time error, 8 ms |
+|---|---|---|---|---|---|
+| untouched | 0.381 | 0.381 | -3.4 dB | 4.1 dB | 186 us |
+| `twomic`'s TCN on each ear | 0.440 | 0.436 | 3.2 dB | 5.2 dB | 197 us |
+| connected, 2+2 microphones | 0.455 | 0.452 | 3.2 dB | 3.9 dB | 187 us |
+| connected, 3+3 microphones | 0.464 | 0.462 | 3.4 dB | 3.9 dB | 187 us |
+
+- Connecting the ears helps a little, and a third microphone per ear about half as much
+  again. `twomic`'s models (`tcn_2mic_*_louder`) had never heard a head, see "Comparison".
+- The level difference between the ears is kept about as well as in the noisy
+  sound, not better, and so is the time difference.
+- **The goal is far away:** 0.92, the ESTOI of untouched sound at 20 dB SNR on these scenes.
+- One likely reason: a mask on one microphone can't cancel noise, which several
+  microphones together can. The best fixed mix of the microphones per scene, worked out
+  with the clean speech at hand and without a network, reaches 0.431 with an ear's own two,
+  0.466 with 2+2 and 0.494 with 3+3. `stereo.mix=true` lets the network add up the
+  microphones itself. It is off by default and no model has been trained with it.
 
 ## How it works
 
@@ -21,7 +39,7 @@ SNR: 0.92 on 200 test scenes like those below, against 0.38 at their own -3 dB.
   that difference is large enough to tell directions apart at low frequencies,
   where microphones 1 cm apart hear nearly the same.
 - **Output:** a complex mask per ear, applied to that ear's own front microphone.
-  No sound is moved from one ear to the other.
+  No sound is moved from one ear to the other, unless `stereo.mix` is on.
 - **Training:** the two-microphone model's loss, averaged over the ears, plus the
   error in the level and phase difference between the ears
   (`stereo.space_weight`). Those tell a listener where the talker is.

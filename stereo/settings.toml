@@ -5,6 +5,8 @@
 mics = [0, 1] # microphones of each ear the model listens to, by their place in scene.places; the first must be 0
 connected = true # true: one network hears both ears' microphones and gives both ears. false: the same network runs
                  # once per ear and hears only that ear's own, to compare with
+mix = false # false: an ear's sound is its front microphone's with a mask, and the others only help to choose it. true: the
+            # network also adds the other microphones it hears, each with a mask, so that noise can cancel out
 target = "processed" # what the model is trained towards: "clean", the talker as recorded at each ear, or "processed",
                      # that voice made easier to follow (see [target])
 clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off

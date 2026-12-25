@@ -11,7 +11,11 @@ The other microphones only help to choose the mask. The network sees
   each other microphone against its ear's front one, as twomic/inputs.py does, and
   the phase of the right front microphone against the left front one,
 
-and gives both ears' masks at once. With stereo.connected = false it sees one
+and gives both ears' masks at once. With stereo.mix = true it also gives, for
+each ear, a mask for every other microphone it hears, and the masked
+microphones are added up: that way noise can cancel out, which a mask on one
+microphone can't do.
+ With stereo.connected = false it sees one
 ear's microphones, gives that ear's mask, and runs once per ear with the
 same weights.
 """
@@ -22,10 +26,10 @@ import torch.nn as nn
 
 from denoiser import model as mono, pipeline
 from denoiser.config import MODEL_SECTIONS, merge
-from denoiser.features import analysis as one_analysis, synthesis
+from denoiser.features import analysis as one_analysis, decompress, from_frames, synthesis, to_frames
 from twomic.inputs import other_mic_frames
 
-EARS = ("left", "right")
+MIX_BOUND = 4.0  # limit on the size of the masks of the microphones that are added
 
 
 def heard(wavs, cfg):
@@ -48,6 +52,16 @@ def analysis(wavs, stft):
     return spec.reshape(*wavs.shape[:-1], *spec.shape[1:])
 
 
+def n_heard(cfg):
+    """Microphones an ear's sound can be made from."""
+    return len(cfg["stereo"]["mics"]) * (2 if cfg["stereo"]["connected"] else 1)
+
+
+def n_outputs(cfg):
+    masks = n_heard(cfg) if cfg["stereo"]["mix"] else 1
+    return 2 * pipeline.n_freq(cfg) * masks * (2 if cfg["stereo"]["connected"] else 1)
+
+
 def features(wavs, cfg):
     """The front microphones' short spectra (..., 2, F, T) and frames (..., 2, T, n), and
     what the network sees: (..., T, n_inputs), or (..., 2, T, n_inputs) with an ear each."""
@@ -64,14 +78,34 @@ def features(wavs, cfg):
     return front, own, torch.cat([*ears.unbind(-3), between], dim=-1)
 
 
+def others_added(masks, wavs, cfg):
+    """What stereo.mix adds to each front microphone: every other microphone
+    the ear hears times its mask, (..., 2, F, T). masks: (..., 2, T, 2 F each)."""
+    each, stft = len(cfg["stereo"]["mics"]), cfg["stft"]
+    spec = analysis(wavs, stft)
+    ears = [spec[..., :each, :, :], spec[..., each:, :, :]]
+    if cfg["stereo"]["connected"]:  # an ear's own microphones first, then the other's
+        ears = [torch.cat(pair, dim=-3) for pair in (ears, ears[::-1])]
+    others = torch.stack([ear[..., 1:, :, :] for ear in ears], dim=-4)  # (..., 2, others, F, T)
+    parts = torch.stack(masks.chunk(others.shape[-3], dim=-1), dim=-3)
+    return (others * from_frames(pipeline.bound_mask(parts, MIX_BOUND))).sum(-3)
+
+
 def run_model(model, wavs, cfg):
-    """Noisy (..., 2 M, samples) -> both ears denoised (..., 2, samples), and per
-    ear the masks and the frames they are for, (..., 2, T, n), for the frame loss."""
+    """Noisy (..., 2 M, samples) -> both ears denoised (..., 2, samples), and
+    their compressed frames (..., 2, T, 2 F), for the frame loss."""
     front, own, x = features(wavs, cfg)
-    pred = model(x)
+    pred, power = model(x), cfg["model"]["compress"]
     if cfg["stereo"]["connected"]:
         pred = torch.stack(pred.chunk(2, dim=-1), dim=-3)
-    return synthesis(pipeline.output_spec(pred, own, front, cfg), cfg["stft"], wavs.shape[-1]), pred, own
+    size = 2 * pipeline.n_freq(cfg)
+    frames = pipeline.masked(pred[..., :size], own, cfg)
+    spec = decompress(from_frames(frames), power)
+    if cfg["stereo"]["mix"] and n_heard(cfg) > 1:
+        spec = spec + others_added(pred[..., size:], wavs, cfg)
+        # compress(), but with a finite gradient where the microphones cancel to nothing
+        frames = to_frames(spec * (spec.real ** 2 + spec.imag ** 2 + 1e-5) ** ((power - 1) / 2))
+    return synthesis(spec, cfg["stft"], wavs.shape[-1]), frames
 
 
 def enhance(model, wavs, cfg):
@@ -92,25 +126,29 @@ def make_model(cfg):
         model.inp = nn.Conv1d(size, model.inp.out_channels, 1)
     else:
         model.net[0] = nn.Linear(size, model.net[0].out_features)
-    if cfg["stereo"]["connected"]:
+    outputs = n_outputs(cfg)
+    if outputs != 2 * bins:
         if kind == "tcn":
-            last = model.out = nn.Conv1d(model.out.in_channels, 4 * bins, 1)
+            last = model.out = nn.Conv1d(model.out.in_channels, outputs, 1)
         else:
-            last = model.net[-2] = nn.Linear(model.net[-2].in_features, 4 * bins)
-        with torch.no_grad():  # starts near a mask of 1, as the project's do
-            last.bias.copy_(torch.tensor([1.0, 0.0, 1.0, 0.0]).repeat_interleave(bins))
+            last = model.net[-2] = nn.Linear(model.net[-2].in_features, outputs)
+        with torch.no_grad():  # starts near a mask of 1 on an ear's own front microphone, and none of the others
+            last.bias.zero_()
+            for first in range(0, outputs, outputs // 2 if cfg["stereo"]["connected"] else outputs):
+                last.bias[first:first + bins] = 1
     return model
 
 
 def describe(cfg):
     how = "both ears connected" if cfg["stereo"]["connected"] else "each ear on its own"
+    how += ", microphones mixed" if cfg["stereo"]["mix"] else ""
     at = ", ".join(f"{cfg['scene']['places'][m] * 1000:g}" for m in cfg["stereo"]["mics"])
     return f"microphones at {at} mm per ear, {how}, {n_inputs(cfg)} inputs: {mono.describe_model(cfg)}"
 
 
 def save_checkpoint(model, cfg, path, **info):
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene", "target")} | {
-        "stereo": {k: cfg["stereo"][k] for k in ("mics", "connected", "target")},
+        "stereo": {k: cfg["stereo"][k] for k in ("mics", "connected", "mix", "target")},
         "data": {"sample_rate": cfg["data"]["sample_rate"]}}
     mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 

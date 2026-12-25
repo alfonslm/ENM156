@@ -14,12 +14,14 @@ import random
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from denoiser.config import (add_config_args, describe_device, get_device, log_output, print_config,
                              resolve_path)
 from denoiser.data import load_pairs, release_freed_memory
 from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make_optimizer
-from denoiser.pipeline import loss_fn, target_frames
+from denoiser.features import magnitude
+from denoiser.pipeline import target_frames
 from twomic.train import as_float, to_int16
 
 from .model import CheckpointSaver, analysis, describe, heard, load_checkpoint, make_model, run_model
@@ -78,6 +80,12 @@ def batch_of(scenes, crop, device):
     return tuple(torch.from_numpy(as_float(np.stack(part))).to(device) for part in zip(*pieces))
 
 
+def frame_loss(est, target, cfg):
+    """pipeline.loss_fn's for complex masks, on frames that are already masked."""
+    w = cfg["model"]["mag_weight"]
+    return (1 - w) * F.mse_loss(est, target) + w * F.mse_loss(magnitude(est), magnitude(target))
+
+
 class Loss:
     """The loss on a batch, and its terms for the log."""
 
@@ -90,10 +98,10 @@ class Loss:
             self.estoi = NegSTOILoss(sample_rate=cfg["data"]["sample_rate"], extended=True).to(device)
 
     def __call__(self, model, noisy, target):
-        est, pred, x = run_model(model, noisy, self.cfg)
+        est, frames = run_model(model, noisy, self.cfg)
         stft, own = self.cfg["stft"], self.own
         wanted = analysis(target, stft)
-        terms = {"frames": loss_fn(pred, x, target_frames(wanted, self.cfg), self.cfg)}
+        terms = {"frames": frame_loss(frames, target_frames(wanted, self.cfg), self.cfg)}
         total = own["frame_weight"] * terms["frames"] / own["frame_scale"]
         if self.estoi is not None:
             terms["estoi"] = -self.estoi(est.flatten(0, 1), target.flatten(0, 1)).mean()
