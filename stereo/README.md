@@ -32,20 +32,21 @@ the other ear's sound arrive late, which isn't simulated.
 
 ## Comparison
 
-`stereo.connected=false` trains the alternative: the network hears only one
-ear's microphones and runs once per ear. A head is the same on both sides,
-so one set of weights serves both.
+The notebook trains the connected network with two and with three microphones per
+ear, at 8 and 6 ms, and scores `twomic`'s two-microphone TCNs on the same test
+scenes, each ear by itself.
 
-| at 8 ms | settings | weights | computing |
-|---|---|---|---|
-| separate | `stereo.connected=false` | 1.71 M | runs twice |
-| connected | (default) | 1.88 M | runs once |
-| connected, twice the size | `tcn.channels=354` | 3.43 M | runs once |
-| the same, three microphones per ear | and `stereo.mics=[0,1,2]` | 3.57 M | runs once |
+| at 8 ms | hears | weights |
+|---|---|---|
+| connected, `tcn.channels=354` | 2+2 microphones | 3.43 M |
+| the same, `stereo.mics=[0,1,2]` | 3+3 microphones | 3.57 M |
+| `twomic`'s TCN, once per ear | an ear's own 2 | 1.71 M |
 
-The last two compute about as much as the separate ones do for both ears together.
-The connected one of normal size shows whether a gain comes from hearing the
-other ear or only from a larger network.
+The connected ones are twice the size because they do the work of two one-ear
+models. `twomic`'s were trained without a head, on open-air scenes, and without the
+loss for the differences between the ears, so part of a gain over them can come from
+that. `stereo.connected=false` trains a one-ear model on the scenes with a head, which
+would tell the two apart.
 
 ## Running
 
@@ -69,8 +70,8 @@ From the repository's root, with the setup of the root `README.md`:
 for t in stereo/tests/test_*.py; do .venv/bin/python "$t" || break; done
 ```
 
-`train_on_colab.ipynb` does all of it on a free Google Colab GPU: scenes, the four
-models of the comparison at 8 and 6 ms, and their scores.
+`train_on_colab.ipynb` does all of it on a free Google Colab GPU: scenes, the
+models of the comparison, and their scores.
 
 `model.mask_bound` is 1.5 because `config.toml`'s 1.0 never turns a frequency up,
 which keeps even a perfect model at about 16 dB SNR at these delays

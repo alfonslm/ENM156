@@ -16,6 +16,10 @@ and the last two are errors in what tells a listener where the talker is
   ears dB         of the level difference between the ears
   ears us         of the time difference between them, from 200 to 1500 Hz
 
+A model of twomic/ is run on each ear by itself, with that ear's microphones
+at the places it was trained for. Unless its scenes had a head, which twomic's
+don't, it meets sound here that it never heard in training.
+
   .venv/bin/python -m stereo.evaluate --model runs/stereo/model.pt --set stereo.scenes_dir=/path/to/scenes
 """
 import argparse
@@ -27,7 +31,9 @@ import torch
 from denoiser.config import add_config_args, get_device
 from denoiser.features import analysis
 from evaluate import scorer
+from twomic import inputs as one_ear, model as one_ear_model
 from twomic.evaluate import perceived, si_sdr, snr
+from twomic.settings import load_settings as one_ear_settings
 from twomic.train import as_float
 
 from .model import describe, enhance, heard, load_checkpoint
@@ -63,9 +69,34 @@ def score_all(outputs, scenes, goals, cfg, pool):
     return rows
 
 
+def one_ear_runner(path, places, device):
+    """A model of twomic/ -> (what it is, a function that cleans each ear of a
+    recording by itself). places: of the recording's microphones at an ear, m."""
+    model, cfg = one_ear_model.load_checkpoint(path, one_ear_settings(), device)
+    model.eval()
+    wanted = [cfg["scene"]["places"][m] for m in cfg["twomic"]["mics"]]
+    mics = [int(np.argmin([abs(p - w) for p in places])) for w in wanted]
+    if any(abs(places[m] - w) > 1e-4 for m, w in zip(mics, wanted)):
+        raise SystemExit(f"{path} needs microphones at {wanted} m; the recordings have them at {places}")
+
+    def run(every):
+        ears = every.unflatten(0, (2, -1))[:, mics]
+        return torch.stack([one_ear.enhance(model, ear, cfg) for ear in ears])
+    return f"each ear on its own, {one_ear_model.describe(cfg)}", run
+
+
+def runner(path, cfg, device):
+    """A model file -> (what it is, a function from a whole recording to both ears denoised)."""
+    if "twomic" in torch.load(path, map_location="cpu", weights_only=True).get("config", {}):
+        return one_ear_runner(path, cfg["scene"]["places"], device)
+    model, own = load_checkpoint(path, cfg, device)
+    model.eval()
+    return describe(own), lambda every: enhance(model, heard(every, own), own)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", action="append", required=True, help="A model.pt (repeatable).")
+    ap.add_argument("--model", action="append", required=True, help="A model.pt of stereo/ or twomic/ (repeatable).")
     ap.add_argument("--split", default="test", choices=("test", "val"))
     ap.add_argument("--num-scenes", type=int, default=0, help="0 = all.")
     ap.add_argument("--json", help="Also write every scene's scores to this file.")
@@ -73,17 +104,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
     cfg = load_settings(args.set)
     device = get_device(cfg)
-    loaded = {path: load_checkpoint(path, cfg, device) for path in args.model}
+    loaded = {path: runner(path, cfg, device) for path in args.model}
     scenes = [tuple(torch.from_numpy(as_float(w.copy())) for w in scene)
               for scene in load_scenes(cfg, args.split, args.num_scenes)]
     goals = [torch.from_numpy(processed(clean.numpy()[None], cfg)[0]) for _, clean in scenes]
     with scorer() as pool:
         rows = {"noisy": score_all([every[::len(every) // 2] for every, _ in scenes], scenes, goals, cfg, pool)}
-        for path, (model, own) in loaded.items():
-            model.eval()
-            print(f"{path}: {describe(own)}")
+        for path, (what, run) in loaded.items():
+            print(f"{path}: {what}")
             with torch.no_grad():
-                outputs = [enhance(model, heard(every, own).to(device), own).cpu() for every, _ in scenes]
+                outputs = [run(every.to(device)).cpu() for every, _ in scenes]
             rows[path] = score_all(outputs, scenes, goals, cfg, pool)
     if args.json:
         with open(args.json, "w") as f:

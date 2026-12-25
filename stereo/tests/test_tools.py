@@ -20,6 +20,8 @@ from stereo import denoise, evaluate, make_scenes  # noqa: E402
 from stereo.model import load_checkpoint, make_model  # noqa: E402
 from stereo.settings import load_settings  # noqa: E402
 from stereo.train import Loss, load_scenes, train, validate, with_target  # noqa: E402
+from twomic import inputs as one_ear, model as one_ear_model  # noqa: E402
+from twomic.settings import load_settings as one_ear_settings  # noqa: E402
 
 SR, CPU = 16000, torch.device("cpu")
 
@@ -105,6 +107,19 @@ def scoring(tmp, rng):
             and all(np.isfinite(v) for row in means.values() for v in row.values()))
 
 
+def one_ear_models(tmp, rng):
+    """A model of twomic/ hears one ear's right microphones at a time, found by their places."""
+    cfg = one_ear_settings(["model.type=mlp", "model.hidden=[16]", "stft.n_fft=128", "stft.hop=64"])  # mics [0, 2]
+    model = one_ear_model.make_model(cfg).eval()
+    one_ear_model.save_checkpoint(model, cfg, tmp / "one_ear.pt")
+    every = torch.from_numpy(0.05 * rng.normal(size=(6, 8000)).astype("float32"))
+    with torch.no_grad():
+        out = evaluate.runner(tmp / "one_ear.pt", load_settings(), CPU)[1](every)
+        want = [one_ear.enhance(model, every[ear], cfg) for ear in ([0, 1], [3, 4])]
+    return torch.allclose(out, torch.stack(want)) and refused(
+        evaluate.runner, tmp / "one_ear.pt", load_settings(["scene.places=[0, 0.02]"]), CPU, says="needs microphones at")
+
+
 def denoising_a_file(tmp, rng):
     model = ["--model", str(tmp / "both" / "model.pt"), "--set", "data.device=cpu"]
     four = 0.05 * rng.normal(size=(48000, 4))
@@ -120,6 +135,7 @@ CHECKS = {  # in this order: later ones use what earlier ones made
     "scenes from WAV folders": scenes,
     "training learns and saves a model": training,
     "scoring": scoring,
+    "scoring a one-ear model": one_ear_models,
     "denoising a WAV file": denoising_a_file,
 }
 
