@@ -22,7 +22,7 @@ from twomic.inputs import enhance, features, n_inputs  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
-from twomic.train import Loss, batch_of, soft_snr, swap_in_clean, with_target  # noqa: E402
+from twomic.train import Loss, WrongWords, batch_of, soft_snr, swap_in_clean, with_target  # noqa: E402
 
 SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
@@ -132,6 +132,28 @@ def loss_prefers_the_target():
     noise = speech.roll(1000) * 10 ** (-10 / 20)  # as loud as the speech, minus 10 dB
     ok &= abs(soft_snr(speech + noise, speech, 60.0) - 10) < 0.01 and abs(soft_snr(speech, speech, 30.0) - 30) < 0.01
     return bool(ok)
+
+
+class TwoLetters(torch.nn.Module):
+    """A recognizer that hears a letter per 0.1 s: 1 = low tone, 2 = high tone, 0 = quiet."""
+
+    def forward(self, wavs):
+        power = torch.fft.rfft(wavs.unfold(-1, 1600, 1600)).abs().pow(2) / 1600
+        low, high = power[..., :50].sum(-1), power[..., 50:].sum(-1)
+        return torch.log(torch.stack([torch.ones_like(low), low, high], -1) + 1e-6), None
+
+
+def wrong_words_cost_most():
+    """Right < unclear < clearly something else; and speech where there was none costs too."""
+    t = torch.arange(1600) / 16000
+    low, high, quiet = 0.3 * torch.sin(2 * np.pi * 200 * t), 0.3 * torch.sin(2 * np.pi * 2000 * t), torch.zeros(1600)
+    said, other = (torch.cat(x)[None] for x in ((low, quiet, high, quiet), (high, quiet, low, quiet)))
+    words, silence = WrongWords(TwoLetters()), torch.zeros_like(said)
+    right, unclear, wrong = (words(x, said) for x in (said, 0.1 * said, other))
+    output = other.clone().requires_grad_()
+    words(output, said).backward()
+    return (right < 0.2 and 2 * right < unclear < wrong and words(silence, silence) < 0.01 < 1 < words(said, silence)
+            and output.grad.isfinite().all() and output.grad.abs().sum() > 0)
 
 
 def voice(seconds=2.0, sr=16000):
@@ -252,6 +274,7 @@ CHECKS = {
     "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
     "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
     "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
+    "loss: saying something else costs most": wrong_words_cost_most,
     "target: compressed, de-essed, same level": target_is_a_mastered_voice,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,

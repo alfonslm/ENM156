@@ -18,6 +18,10 @@ snr_weight = 0.0 # loss weight of the output's SNR against the target, in the wa
                  # hardly see the phase, so with this off a model can sound clear and still have a low SNR
 snr_scale = 5.0 # its typical size, dB below snr_goal
 snr_goal = 30.0 # dB from where on a better SNR hardly counts
+words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech recognizer writes down the target and tells
+                   # how badly the output fits those letters: worst where it clearly says something else, or speaks
+                   # where the target is silent. Training only; downloads 360 MB the first time
+words_scale = 1.0 # its typical size, nats per letter
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
 

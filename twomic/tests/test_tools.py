@@ -18,7 +18,7 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import ParquetWriter  # noqa: E402
-from twomic import denoise, evaluate, make_scenes  # noqa: E402
+from twomic import denoise, evaluate, make_scenes, words  # noqa: E402
 from twomic.model import load_checkpoint, make_model  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.train import Loss, load_scenes, train, validate, with_target  # noqa: E402
@@ -137,6 +137,24 @@ def scoring(tmp, rng):
         {"estoi", "estoi_p", "snr_p", "pesq"} <= set(model) and "noisy" in out.getvalue())
 
 
+def counting_words(tmp, rng):
+    """Compared word by word; and the whole script, with a recognizer that calls out how loud it is."""
+    def loudness(name, device):
+        return lambda wav: "One, two three!" if abs(wav).max() > 0 else ""
+
+    truth = words.words_of("The cat, sat on THE mat.")
+    counts = words.compare(truth, words.words_of("the bat sat the mat today"))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        shares = words.main(["--model", str(tmp / "run" / "model.pt"), "--json", str(tmp / "words.json"),
+                             "--set", f"twomic.scenes_dir={tmp / 'scenes'}", "--set", "data.device=cpu"], loudness)
+    return (counts == {"right": 4, "wrong": 1, "invented": 1, "missing": 1}
+            and words.compare([], ["a"]) == {"right": 0, "wrong": 0, "invented": 1, "missing": 0}
+            and words.compare(["a", "b"], []) == {"right": 0, "wrong": 0, "invented": 0, "missing": 2}
+            and [s["right"] for s in shares.values()] == [1, 1] and "9 words" in out.getvalue()
+            and (tmp / "words.json").exists())
+
+
 def denoising_a_file(tmp, rng):
     model = ["--model", str(tmp / "run" / "model.pt"), "--set", "data.device=cpu"]
     two = 0.05 * rng.normal(size=(48000 + 7, 2))
@@ -159,6 +177,7 @@ CHECKS = {  # in this order: later ones use what earlier ones made
     "scenes from VoiceBank's files": scenes_from_voicebank,
     "training learns and saves a model": training,
     "scoring": scoring,
+    "counting right and wrong words": counting_words,
     "denoising a WAV file": denoising_a_file,
     "refused: one-microphone data, empty folder": mono_data_refused,
 }

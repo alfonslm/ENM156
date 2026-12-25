@@ -3,8 +3,9 @@ Trains a denoiser on scenes recorded by a few microphones (made by
 twomic/make_scenes.py). Like src/train_pesq.py each batch is a piece of
 pesq.crop_seconds of pesq.batch_size scenes, and [train] sets the rest; the
 loss is twomic's own: how much of the speech is understood (ESTOI), the
-frames' distance to twomic.target and, if asked for, the SNR against it. twomic.mics = [0] trains on the first
-microphone only, to compare with.
+frames' distance to twomic.target and, if asked for, the SNR against it and a
+penalty for speech that says something else (twomic.words_weight). twomic.mics = [0]
+trains on the first microphone only, to compare with.
 
   .venv/bin/python -m twomic.train --set twomic.scenes_dir=/path/to/scenes
   .venv/bin/python -m twomic.train --set twomic.mics=[0] --set twomic.output_dir=runs/onemic ...
@@ -16,6 +17,7 @@ import random
 
 import numpy as np
 import torch
+from torch.nn.functional import ctc_loss
 
 from denoiser.config import (add_config_args, describe_device, get_device, log_output, print_config,
                              resolve_path)
@@ -97,16 +99,45 @@ def soft_snr(est, target, goal):
     return 10 * torch.log10(power / ((est - target).pow(2).sum(-1) + 10 ** (-goal / 10) * power))
 
 
+class WrongWords:
+    """How badly speech fits what a trained recognizer hears in the target:
+    -log probability of the target's letters, in their order, per letter. A
+    target without letters asks for silence, so invented speech costs too."""
+
+    def __init__(self, recognizer):
+        self.recognizer = recognizer.eval().requires_grad_(False)
+
+    def __call__(self, est, target):
+        with torch.no_grad():
+            heard = self.recognizer(target)[0].argmax(-1)  # (B, frames); letter 0 is CTC's blank
+        letters = [h[h != 0] for h in map(torch.unique_consecutive, heard)]
+        lengths = torch.tensor([len(x) for x in letters], device=est.device)
+        log_p = self.recognizer(est)[0].float().log_softmax(-1).transpose(0, 1)
+        frames = torch.full((len(est),), len(log_p), device=est.device)
+        cost = ctc_loss(log_p, torch.cat(letters), frames, lengths, reduction="none", zero_infinity=True)
+        return (cost / lengths.clamp(min=1)).mean()
+
+
+def make_recognizer(sample_rate):
+    from torchaudio.pipelines import WAV2VEC2_ASR_BASE_960H as bundle
+    if sample_rate != bundle.sample_rate:
+        raise SystemExit(f"twomic.words_weight needs data.sample_rate = {bundle.sample_rate:.0f}")
+    return bundle.get_model()
+
+
 class Loss:
     """twomic's loss on a batch, and its terms for the log."""
 
     def __init__(self, cfg, device):
-        self.cfg, self.own, self.estoi = cfg, cfg["twomic"], None
-        if not (self.own["clarity_weight"] or self.own["frame_weight"] or self.own["snr_weight"]):
-            raise SystemExit("twomic.clarity_weight, frame_weight and snr_weight are all 0: nothing to train on")
+        self.cfg, self.own, self.estoi, self.words = cfg, cfg["twomic"], None, None
+        if not any(self.own[f"{term}_weight"] for term in ("clarity", "frame", "snr", "words")):
+            raise SystemExit("twomic.clarity_weight, frame_weight, snr_weight and words_weight are all 0: "
+                             "nothing to train on")
         if self.own["clarity_weight"]:
             from torch_stoi import NegSTOILoss
             self.estoi = NegSTOILoss(sample_rate=cfg["data"]["sample_rate"], extended=True).to(device)
+        if self.own["words_weight"]:
+            self.words = WrongWords(make_recognizer(cfg["data"]["sample_rate"]).to(device))
 
     def __call__(self, model, noisy, target):
         est, pred, x = run_model(model, noisy, self.cfg)
@@ -119,6 +150,9 @@ class Loss:
         if own["snr_weight"]:
             terms["snr"] = soft_snr(est, target, own["snr_goal"]).mean()
             total = total + own["snr_weight"] * (own["snr_goal"] - terms["snr"]) / own["snr_scale"]
+        if self.words is not None:
+            terms["words"] = self.words(est, target)
+            total = total + own["words_weight"] * terms["words"] / own["words_scale"]
         return total, terms
 
 
