@@ -1,13 +1,13 @@
 """
 Trains a denoiser on scenes recorded by two microphones (made by
-twomic/make_scenes.py). The two-microphone counterpart of train.py: the same
+twomic/make_scenes.py). The two-microphone counterpart of src/train.py: the same
 networks, loss, schedule and [train] settings, with twomic/inputs.py's input.
 twomic.mics = 1 trains on the first microphone only, to compare with.
 
   .venv/bin/python -m twomic.train --set twomic.scenes_dir=/path/to/scenes --set model.output=mask
   .venv/bin/python -m twomic.train --set twomic.mics=1 --set twomic.output_dir=runs/onemic ...
 
-train.clean_share and the sample clips of train.py aren't used.
+train.clean_share and the sample clips of src/train.py aren't used.
 """
 import argparse
 
@@ -16,11 +16,11 @@ import torch
 from denoiser.config import (add_config_args, describe_device, get_device, log_output, print_config,
                              resolve_path)
 from denoiser.data import epoch_crops, gather_segments, load_pairs, release_freed_memory, stack_waves
-from denoiser.model import LrSchedule
+from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make_optimizer
 from denoiser.pipeline import loss_fn
 
 from .inputs import segment_frames
-from .model import CheckpointSaver, describe, load_checkpoint, make_model, save_checkpoint
+from .model import CheckpointSaver, describe, load_checkpoint, make_model
 from .settings import load_settings
 
 
@@ -49,7 +49,7 @@ def stack_scenes(scenes, cfg, device):
 
 
 def crop_batch(waves, clips, first, crop, history, cfg, device):
-    """train.crop_batch for a Waves per microphone."""
+    """src/train.py's crop_batch for a Waves per microphone."""
     start = first - history
     segments = [gather_segments(w, clips, start, history + crop, cfg, device) for w in waves]
     x, y = segment_frames([noisy for noisy, _ in segments], segments[0][1], start, cfg)
@@ -87,14 +87,14 @@ def train(cfg):
     frames, crop, history = waves[0].frames, tr["crop_frames"], model.context - 1
     print(f"  train: {len(frames)} scenes, {int(frames.sum())} frames   val: {len(val[0].frames)} scenes\n"
           f"  {sum(p.numel() for p in model.parameters()) / 1e6:.2f} M parameters")
-    opt = torch.optim.Adam(model.parameters(), lr=tr["lr"])
-    saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False)
+    opt = make_optimizer(model, tr)
+    saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False, metric="val_loss")
     per_batch = max(1, tr["batch_size"] // crop)
     schedule, step = LrSchedule(tr, -(-int((frames // crop).sum()) // per_batch)), 0
     for epoch in range(1, tr["epochs"] + 1):
         model.train()
         clips, firsts = epoch_crops(frames, crop)
-        total = 0.0
+        total, grad_norms, skipped = 0.0, [], 0
         for i in range(0, len(clips), per_batch):
             c, f = clips[i:i + per_batch], firsts[i:i + per_batch]
             x, y = crop_batch(waves, c, f, crop, history, cfg, device)
@@ -103,14 +103,20 @@ def train(cfg):
             opt.zero_grad()
             loss = loss_fn(model.forward_valid(x), x[:, history:], y, cfg)
             loss.backward()
-            opt.step()
             total += loss.item() * len(c)
+            norm = clip_gradients(model, tr["grad_clip"])
+            if tr["grad_clip"] > 0 and not torch.isfinite(norm):  # clipping can't fix it: inf * 0 = nan
+                skipped += 1
+                continue
+            grad_norms.append(norm)
+            opt.step()
         model.eval()
         val_loss = evaluate_loss(model, val, cfg, device)
-        print(f"epoch {epoch:3d}  train_loss={total / len(clips):.5f}  val_loss={val_loss:.5f}  lr={lr:.1e}")
+        print(f"epoch {epoch:3d}  train_loss={total / len(clips):.5f}  val_loss={val_loss:.5f}  lr={lr:.1e}"
+              + describe_grad_norms(grad_norms, tr["grad_clip"])
+              + (f"  (skipped {skipped} non-finite batches)" if skipped else ""))
         saver.epoch_done(model, cfg, epoch, val_loss)
-    save_checkpoint(model, cfg, out_dir / "model.pt")
-    print(f"Saved model to {out_dir / 'model.pt'}")
+    saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], val_loss)
 
 
 def main():

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import active_power  # noqa: E402
 from twomic.scene import C, NoisePool, diffuse, make_scene, on_sphere, room_response  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402

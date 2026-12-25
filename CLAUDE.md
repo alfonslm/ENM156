@@ -12,23 +12,47 @@ behaviour changes.
 
 | | |
 |---|---|
-| `README.md` | the Python project: setup, every command, layout |
+| `README.md` | the Python project (code in `src/`): setup, every command, layout |
+| `CONTRIBUTING.md` | upstream's rules for issues, commits and pull requests; follow them for anything offered upstream |
+| `docs/` | setup per system, the datasets and where to get them, how the spiking network works |
 | `config.toml` | every setting, documented inline; personal overrides go in `config.local.toml` (git-ignored) |
+| `twomic/README.md` | the denoiser with a second microphone: simulated recordings, training, scoring, limits |
 | `legacy/README.md` | how the old single-file scripts map to today's settings |
 | `plugin/README.md` | the plugin: decisions and licences, build and test commands, core API, latency, the real-time and ARA sections, limits, and the checklists for testing in a DAW |
 | `plugin/tools/README.md` | the exported model file format, the golden test vectors, and the exact semantics a port must reproduce |
 | issue 1 on the fork | the plan and what is still open |
 
+## Following upstream
+
+While working on the fork, **look for upstream changes at least once a day**,
+before the first piece of work of that day:
+
+```bash
+git fetch https://github.com/supersonic-lumina/ENM156.git main
+git log --oneline origin/main..FETCH_HEAD   # what the fork doesn't have yet
+```
+
+- If there are any, tell the owner what changed and whether it affects the
+  work at hand (settings, the input, the networks, checkpoints).
+- Bring them in with a pull request of their own, never mixed with other
+  work. Merge upstream's `main` and merge that pull request with a **merge
+  commit**: squashed or rebased, the next update conflicts with all of it again.
+- Then run every check below, `plugin/tools/`'s included: the exporter and
+  the C++ port follow `src/denoiser/`, and a new option of a network must be
+  ported or refused by the exporter, not left out silently.
+
 ## Keeping the fork close to upstream
 
 - Plugin work is additive: new files under `plugin/` and
   `.github/workflows/plugin.yml`. Python additions for the plugin are new
-  files in `plugin/tools/` that import `denoiser/` without changing it.
-- Do not edit the existing Python project (`denoiser/`, `train*.py`,
-  `evaluate.py`, `config.toml`, `tests/`, the root `README.md`) in the fork.
-  A fix or change there goes upstream first. The owner made one exception:
-  five review fixes (pull request 14), each its own commit so it can be
-  offered upstream.
+  files in `plugin/tools/` that import `src/denoiser/` without changing it.
+- Do not edit the existing Python project (`src/`, `config.toml`, `tests/`,
+  `docs/`, the root `README.md`) in the fork. A fix or change there goes
+  upstream first. The owner made one exception: the review fixes of pull
+  request 14. Upstream has since made three of the five itself; what is left
+  in the fork is `src/evaluate.py` scoring the saved samples when no `--model`
+  is given, and `src/train.py` refusing `model.filterbank`, with their tests
+  (`tests/test_evaluate_modes.py`, `tests/test_filterbank_model.py`).
 
 ## Checks
 
@@ -36,15 +60,24 @@ behaviour changes.
 # Python: every script in tests/, no dataset needed
 for t in tests/test_*.py; do .venv/bin/python "$t" || break; done
 
+# The two-microphone denoiser, no dataset needed
+for t in twomic/tests/test_*.py; do .venv/bin/python "$t" || break; done
+
+# The exporter and the golden vectors, against src/denoiser/
+.venv/bin/python plugin/tools/check_roundtrip.py && .venv/bin/python plugin/tools/check_golden.py
+
 # C++ core, command-line tool and tests (seconds)
 cmake -S plugin -B plugin/build -G Ninja && cmake --build plugin/build && ctest --test-dir plugin/build --output-on-failure
 
 # The plugin as well (minutes; fetches JUCE and the ARA SDK)
 cmake -S plugin -B plugin/build-plugin -G Ninja -DDENOISER_BUILD_PLUGIN=ON && cmake --build plugin/build-plugin && ctest --test-dir plugin/build-plugin --output-on-failure
+
+# The command-line tool against Python at full size
+.venv/bin/python plugin/tools/check_cli.py plugin/build/cli/denoise --seconds 3
 ```
 
-CI builds and tests the core and the plugin on Linux, Windows and macOS for
-changes under `plugin/`.
+CI runs `tests/` on every pull request, and builds and tests the core and the plugin on
+Linux, Windows and macOS for changes under `plugin/`.
 
 ## Pull requests and the owner
 

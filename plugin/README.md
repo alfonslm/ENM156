@@ -2,12 +2,19 @@
 
 C++ port of the causal speech denoiser in this repo, to run inside a DAW:
 
-- as a **VST3 effect**, in real time, like `denoiser/stream.py`;
+- as a **VST3 effect**, in real time, like `src/denoiser/stream.py`;
 - as an **ARA 2 plugin**, offline on whole audio sources, like `pipeline.enhance()`.
 
 Everything for the plugin lives in this folder (plus
 `.github/workflows/plugin.yml`), so syncing the fork with upstream never
 conflicts. Nothing outside it is changed.
+
+"config.toml's" sizes in this file are those it had until December 2026
+(n_fft 128, hop 80, a 1280-sample long window, 8 ms), which every measurement
+here was made with. Its defaults are now n_fft 512, hop 128 and no long
+window: such models run too, with 32 ms instead of 8 ms from the frames.
+Spiking networks trained with today's defaults (`snn.skip`, `snn.norm`) can't
+be exported yet; see `tools/README.md`.
 
 **Status:** the core runs MLP, SNN and TCN models end to end and matches Python
 (golden vectors and full-size models; see "Inference, the per-channel
@@ -161,7 +168,7 @@ a local clone of the same version: `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE
 
 `vst/`: `PluginProcessor.*` (the JUCE `AudioProcessor`), `RealtimeEngine.*`
 (the processing state, no JUCE), `PluginEditor.*` (the UI). The plugin runs
-the denoiser live, like `denoiser/stream.py`, at the host's rate, mono or
+the denoiser live, like `src/denoiser/stream.py`, at the host's rate, mono or
 stereo (one independent denoiser per channel).
 
 ### Loading a model
@@ -911,7 +918,7 @@ With the default model (`n_fft` 128, `hop` 80):
 | 176.4 kHz | 2458 | 13.93 |
 | 192 kHz | 2676 | 13.94 |
 
-`denoiser/stream.py` calls its latency `n_fft` (128) because it counts a whole
+`src/denoiser/stream.py` calls its latency `n_fft` (128) because it counts a whole
 hop of buffering; sample by sample it is `n_fft − 1`, which is what the plugin
 reports at 16 kHz.
 
@@ -1169,7 +1176,7 @@ cmake -S plugin -B plugin/build -G Ninja && cmake --build plugin/build
 .venv/bin/python plugin/tools/export.py runs/default/model.pt out/                    # -> out/model.bin
 .venv/bin/python plugin/tools/eval_cli.py plugin/build/cli/denoise out/model.bin --num-clips 100
 .venv/bin/python plugin/tools/eval_cli.py plugin/build/cli/denoise out/model.bin --num-clips 100 --stream
-.venv/bin/python evaluate.py --model runs/default/model.pt --num-clips 100 --set data.device=cpu
+.venv/bin/python src/evaluate.py --model runs/default/model.pt --num-clips 100 --set data.device=cpu
 ```
 
 `eval_cli.py` scores the tool's output with evaluate.py's own

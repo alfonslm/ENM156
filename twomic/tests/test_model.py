@@ -7,21 +7,23 @@ come back the same. Runs on random audio.
 
   .venv/bin/python twomic/tests/test_model.py
 """
+import contextlib
+import io
 import sys
 import tempfile
 from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser import model as mono_model, pipeline  # noqa: E402
 from denoiser.data import epoch_crops  # noqa: E402
 from twomic.inputs import enhance, features, n_inputs  # noqa: E402
-from twomic.model import band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
+from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.train import crop_batch, stack_scenes  # noqa: E402
 
-SMALL = ["tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
+SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
          ["model.type=tcn", "model.output=mask"], ["model.type=tcn", "model.output=complex_mask", "stft.hop=64"]]
 MERGED = [CASES[0] + ["twomic.bands=8", "twomic.direction_bands=4"],
@@ -158,6 +160,32 @@ def one_microphone_model_is_a_normal_model():
             enhance(loaded.eval(), audio(), own), enhance(model, audio()[:1], cfg))
 
 
+def last_epoch_and_older_files():
+    """model.pt is the last epoch's whether or not it was kept as the best, with
+    the microphones in it, and files from before some settings existed load."""
+    cfg = settings(CASES[3])
+    ok = True
+    with tempfile.TemporaryDirectory() as tmp:
+        for losses, kept in (((2.0, 1.0), True), ((1.0, 2.0), False)):
+            saver = CheckpointSaver(2, Path(tmp), higher_is_better=False, metric="val_loss")
+            for epoch, loss in enumerate(losses, 1):
+                model = make_model(cfg)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    saver.epoch_done(model, cfg, epoch, loss)
+            with contextlib.redirect_stdout(io.StringIO()):
+                saver.finish(model, cfg, Path(tmp) / "model.pt", 2, losses[-1])
+            loaded, stored = load_checkpoint(Path(tmp) / "model.pt", load_settings(), "cpu")
+            info = mono_model.checkpoint_info(Path(tmp) / "model.pt")
+            ok &= (stored["twomic"]["mics"] == 2 and info == {"epoch": 2, "val_loss": losses[-1]}
+                   and (Path(tmp) / "best.pt").samefile(Path(tmp) / "model.pt") == kept
+                   and all(torch.equal(a, b) for a, b in zip(loaded.state_dict().values(), model.state_dict().values())))
+        old = torch.load(Path(tmp) / "model.pt", weights_only=True)
+        del old["info"], old["config"]["data"]
+        torch.save(old, Path(tmp) / "old.pt")
+        loaded, _ = load_checkpoint(Path(tmp) / "old.pt", load_settings(), "cpu")
+        return ok and torch.equal(enhance(loaded.eval(), audio(), cfg), enhance(model.eval(), audio(), cfg))
+
+
 def refused(case, *words):
     try:
         make_model(settings(case))
@@ -174,6 +202,7 @@ CHECKS = {
     "training crops equal whole clips": crops_equal_whole_clips,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,
+    "checkpoint: last epoch, best epoch, older files": last_epoch_and_older_files,
     "one-microphone model is a normal one": one_microphone_model_is_a_normal_model,
     "refused: spiking network": lambda: refused(["model.type=snn"], "snn"),
     "refused: learned filterbank": lambda: refused(["model.filterbank=x.pt", "model.output=mask"], "filterbank"),

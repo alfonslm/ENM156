@@ -2,7 +2,7 @@
 
 The plugin can't read `model.pt` (a PyTorch pickle). These scripts turn a
 checkpoint into a file C++ reads in a few lines, and write the golden test
-vectors the C++ port is tested against. They only import `denoiser/`; nothing
+vectors the C++ port is tested against. They only import `src/denoiser/`; nothing
 there is changed.
 
 | file | what it does |
@@ -35,9 +35,15 @@ Use the repo's Python with torch (`.venv/bin/python` in the root README's setup)
 .venv/bin/python plugin/tools/check_roundtrip.py
 ```
 
-Checkpoints don't store `data.sample_rate`: `export.py` takes it from
-`config.toml` / `config.local.toml` (16000), or `--set data.sample_rate=...`.
-`export.py` refuses `model.filterbank` checkpoints before anything else.
+`export.py` takes `data.sample_rate` from `config.toml` / `config.local.toml`
+(16000), or `--set data.sample_rate=...`. Checkpoints since December 2026
+store it, and one trained at another rate stops with what to set; older ones
+don't. `export.py` refuses `model.filterbank` checkpoints before anything else.
+
+It also refuses spiking networks the C++ port would run wrongly: those with
+`snn.skip` or `snn.norm` (both on in today's `config.toml`), `snn.spiking =
+false`, or inputs removed by `prune.py`. Train with `--set snn.skip=false
+--set snn.norm=false` for the plugin.
 
 ## Container (both file kinds)
 
@@ -177,7 +183,7 @@ y = out_activation(u + output.bias)                # after the frame's last step
 
 The previous step's spikes `s_i` carry across frames too.
 
-### Features and synthesis (`denoiser/features.py`, `pipeline.py`, `stream.py`)
+### Features and synthesis (`src/denoiser/features.py`, `pipeline.py`, `stream.py`)
 
 Notation: `F = n_freq`, `L = long_n_fft`. All float32 as in PyTorch.
 

@@ -1,0 +1,93 @@
+# Do not change the name to "Bug", GitHub hides templates whose name is 3 characters or shorter.
+name: Bug report
+description: Something that's broken or doesn't work as expected.
+type: Bug
+projects: ["supersonic-lumina/1"]
+body:
+  - type: markdown
+    attributes:
+      value: Something missing rather than broken? Use the Feature template instead.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What went wrong? Include the error message, if there is one.
+      placeholder: >-
+        With --unchecked-settings, a typo in model.type (ssn instead of snn) trains an MLP without
+        any error. The warning suggests snn, so it looks like the typo was fixed.
+    validations:
+      required: true
+      min_length: 20
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      placeholder: The run stops with an error instead of training a different model.
+    validations:
+      required: true
+      min_length: 10
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands and settings, starting from a clean checkout if you can.
+      placeholder: |-
+        1. Set model.type = "ssn" in config.local.toml
+        2. Run `python src/train_pesq.py --unchecked-settings`
+    validations:
+      required: true
+      min_length: 20
+
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The commit you ran. Get it with `git rev-parse --short HEAD`.
+      placeholder: a1b2c3d
+    validations:
+      required: true
+      min_length: 7
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows (WSL)
+        - Windows (native)
+        - macOS
+        - Not relevant
+    validations:
+      required: true
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      description: What the run actually used, shown in the `Using device:` line at the start.
+      options:
+        - NVIDIA GPU (CUDA)
+        - AMD GPU (ROCm)
+        - CPU
+        - Not relevant
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The full error or terminal output. It's shown as code, so no backticks needed.
+      render: shell
+
+  - type: textarea
+    id: cause
+    attributes:
+      label: Possible cause or fix
+      placeholder: >-
+        model.py falls through to its else branch for any unknown model.type, so ssn builds
+        an MLP.
