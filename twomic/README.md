@@ -62,6 +62,16 @@ and choose Runtime > Run all. Its first cell lists the models to train.
 **Training** works on pieces of audio, like `src/train_pesq.py`. Its loss is
 how much of the speech is understood (ESTOI, `twomic.clarity_weight`) plus a
 smaller share of the frames' distance to the target (`twomic.frame_weight`).
+`--set twomic.snr_weight=1` adds the SNR against the target, which those two
+hardly see. `--set twomic.words_weight=1` adds a penalty for wrong speech: a
+trained speech recognizer (wav2vec 2.0, 360 MB, downloaded by torchaudio)
+writes down the target, and the output costs more the worse it fits those
+letters, most where it clearly says something else. It is used in training only
+and hears English only. Both are off by default.
+`--set twomic.loop=true` gives the model its own last output frame as one more
+input, which adds no delay. Training imitates that loop with a few passes over
+the whole clip (`twomic.loop_passes`); validation, scoring and denoising run it
+frame by frame, as it would live.
 The target (`twomic.target`) is the talker's voice made easier to follow, by a
 gentle compressor per frequency band and a de-esser (`[target]`), or the voice
 as recorded (`"clean"`).
@@ -73,6 +83,10 @@ trained towards it: the plain SNR and SI-SDR count that change to the voice as
 an error. `model.mask_bound` limits both: 1.0, `config.toml`'s, never turns any
 frequency up, so that at 6 and 8 ms even a perfect model stays at about 16 dB SNR
 in scenes at -3 dB; with 1.5 it would reach about 30.
+
+`words.py` counts the words that come out right, wrong, invented and missing,
+as heard by another recognizer (Whisper, `pip install openai-whisper`): judge a
+model trained with `words_weight` by this, not by the loss it was trained on.
 
 **Delay:** a frame delays the sound by its own length. `config.toml`'s 512
 samples are 32 ms; `stft.n_fft=128` with `stft.hop=64` is 8 ms and 96 with 48 is
@@ -116,7 +130,7 @@ microphones:
 | `target.py` | the compressor and de-esser of the training target |
 | `inputs.py` | what the model sees |
 | `model.py` | the project's MLP and TCN with a wider first layer, checkpoints |
-| `train.py`, `evaluate.py`, `denoise.py` | the commands above |
+| `train.py`, `evaluate.py`, `denoise.py`, `words.py` | the commands above, and the word count |
 | `train_on_colab.ipynb` | makes scenes and trains on a free Google Colab GPU; models go to Google Drive |
 | `models/` | trained models (see "Results") |
 

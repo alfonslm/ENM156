@@ -18,11 +18,11 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser import model as mono_model, pipeline  # noqa: E402
-from twomic.inputs import enhance, features, n_inputs  # noqa: E402
+from twomic.inputs import enhance, features, frame_by_frame, n_inputs, own_frames, passes  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
-from twomic.train import Loss, batch_of, swap_in_clean, with_target  # noqa: E402
+from twomic.train import Loss, WrongWords, batch_of, soft_snr, swap_in_clean, with_target  # noqa: E402
 
 SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
@@ -30,6 +30,7 @@ CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model
 MERGED = [CASES[0] + ["twomic.bands=8", "twomic.direction_bands=4"],
           CASES[3] + ["twomic.bands=16", "twomic.direction_bands=8"],
           CASES[2] + ["twomic.bands=8", "twomic.mics=[0]"], CASES[3] + ["twomic.bands=8", "twomic.mics=[0, 1, 2]"]]
+LOOP = [CASES[3] + ["twomic.loop=true"], CASES[1] + ["twomic.loop=true", "twomic.mics=[0]"]]
 THREE = [CASES[0] + ["twomic.mics=[0, 1, 2]"], CASES[3] + ["twomic.mics=[0, 1, 2]"]]
 
 
@@ -117,11 +118,11 @@ def batches_are_pieces_of_scenes():
 
 
 def loss_prefers_the_target():
-    """Both terms fall when the output is the target, and reach the weights."""
+    """Every term falls when the output is the target, and reaches the weights."""
     ok = True
     speech = torch.from_numpy(voice()).float()
     noisy = torch.stack([speech, speech]) + 0.1 * audio(len(speech), 3)
-    for case in (CASES[1], CASES[3]):
+    for case in (CASES[1], CASES[3], CASES[1] + ["twomic.snr_weight=1.0"], LOOP[0] + ["twomic.loop_passes=1"]):
         cfg = settings(case)
         model, criterion = make_model(cfg), Loss(cfg, "cpu")
         near, terms = criterion(model, noisy[None], enhance(model, noisy, cfg).detach()[None])
@@ -129,7 +130,31 @@ def loss_prefers_the_target():
         far.backward()
         ok &= (near < 0.05 * far and terms["estoi"] > 0.99
                and all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters()))
+    noise = speech.roll(1000) * 10 ** (-10 / 20)  # as loud as the speech, minus 10 dB
+    ok &= abs(soft_snr(speech + noise, speech, 60.0) - 10) < 0.01 and abs(soft_snr(speech, speech, 30.0) - 30) < 0.01
     return bool(ok)
+
+
+class TwoLetters(torch.nn.Module):
+    """A recognizer that hears a letter per 0.1 s: 1 = low tone, 2 = high tone, 0 = quiet."""
+
+    def forward(self, wavs):
+        power = torch.fft.rfft(wavs.unfold(-1, 1600, 1600)).abs().pow(2) / 1600
+        low, high = power[..., :50].sum(-1), power[..., 50:].sum(-1)
+        return torch.log(torch.stack([torch.ones_like(low), low, high], -1) + 1e-6), None
+
+
+def wrong_words_cost_most():
+    """Right < unclear < clearly something else; and speech where there was none costs too."""
+    t = torch.arange(1600) / 16000
+    low, high, quiet = 0.3 * torch.sin(2 * np.pi * 200 * t), 0.3 * torch.sin(2 * np.pi * 2000 * t), torch.zeros(1600)
+    said, other = (torch.cat(x)[None] for x in ((low, quiet, high, quiet), (high, quiet, low, quiet)))
+    words, silence = WrongWords(TwoLetters()), torch.zeros_like(said)
+    right, unclear, wrong = (words(x, said) for x in (said, 0.1 * said, other))
+    output = other.clone().requires_grad_()
+    words(output, said).backward()
+    return (right < 0.2 and 2 * right < unclear < wrong and words(silence, silence) < 0.01 < 1 < words(said, silence)
+            and output.grad.isfinite().all() and output.grad.abs().sum() > 0)
 
 
 def voice(seconds=2.0, sr=16000):
@@ -165,7 +190,7 @@ def target_is_a_mastered_voice():
 
 def later_sound_changes_nothing():
     ok = True
-    for case in CASES + MERGED:
+    for case in CASES + MERGED + LOOP:
         cfg = settings(case)
         model, mics = make_model(cfg).eval(), len(cfg["twomic"]["mics"])
         a, b = audio(mics=mics), audio(mics=mics)
@@ -177,10 +202,30 @@ def later_sound_changes_nothing():
     return ok
 
 
+def the_loop_hears_its_own_last_frame():
+    """Frame by frame: given back what the loop heard, a pass over the whole
+    clip gives the same output; and the passes of training get there too."""
+    ok = True
+    for case in (LOOP[0], LOOP[1]):
+        cfg = settings(case)
+        model, wavs = make_model(cfg).eval(), torch.stack([audio(3000), audio(3000, seed=1)])
+        with torch.no_grad():
+            spec, x = features(wavs, cfg)
+            pred, full = frame_by_frame(model, x, spec, cfg)
+            out = own_frames(pipeline.output_spec(pred, full, spec, cfg), cfg)
+            heard = full[..., x.shape[-1]:]
+            settled = passes(model, x, spec, cfg, x.shape[-2])[0]
+            first = passes(model, x, spec, cfg, 1)[0]
+        ok &= (full.shape[-1] == n_inputs(cfg) and torch.equal(heard[..., 1:, :], out[..., :-1, :])
+               and not heard[..., 0, :].any() and torch.allclose(model(full), pred, atol=1e-5)
+               and torch.allclose(settled, pred, atol=1e-4) and not torch.allclose(first, pred, atol=1e-3))
+    return ok
+
+
 def checkpoints_come_back():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
-        for case in CASES + MERGED:
+        for case in CASES + MERGED + LOOP:
             cfg = settings(case + ["scene.places=[0, 0.01, 0.02]"])
             model = make_model(cfg).eval()
             save_checkpoint(model, cfg, Path(tmp) / "m.pt")
@@ -250,7 +295,9 @@ CHECKS = {
     "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
     "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
     "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
+    "loss: saying something else costs most": wrong_words_cost_most,
     "target: compressed, de-essed, same level": target_is_a_mastered_voice,
+    "loop: hears its own last frame, as training's passes": the_loop_hears_its_own_last_frame,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,
     "checkpoint: last epoch, best epoch, older files": last_epoch_and_older_files,
@@ -259,6 +306,7 @@ CHECKS = {
     "refused: learned filterbank": lambda: refused(["model.filterbank=x.pt", "model.output=mask"], "filterbank"),
     "refused: direction without its bands": lambda: refused(
         ["twomic.bands=8", "twomic.direction_bands=0"], "twomic.direction_bands"),
+    "refused: loop with bands": lambda: refused(["twomic.loop=true", "twomic.bands=8"], "twomic.loop"),
     "refused: bands without the level input": lambda: refused(
         MERGED[1] + ["model.mag_input=false"], "model.mag_input"),
     "refused: first microphone left out": lambda: refused(["twomic.mics=[1, 2]"], "twomic.mics"),

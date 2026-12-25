@@ -7,6 +7,9 @@ mics = [0, 2] # microphones the model listens to, by their place in scene.places
               # that one, the project's normal input, to compare with
 bands = 0 # merge the level inputs into about this many bands, narrow at low frequencies; 0 = every STFT bin
 direction_bands = 8 # with bands above 0: bands the microphones' time difference is merged into
+loop = false # true: the model also hears its own output of the frame before. Adds no delay
+loop_passes = 3 # training with loop: each batch goes through the model 1 to this many times, every time hearing the
+                # output of the time before; that is much faster than frame by frame, which is how it runs afterwards
 target = "processed" # what the model is trained towards: "clean", the talker as recorded, or "processed", that
                      # voice made easier to follow (see [target])
 clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off
@@ -14,8 +17,18 @@ clarity_scale = 0.1 # its typical size: the term is divided by this
 frame_weight = 0.25 # loss weight of the frames' distance to the target, which ESTOI needs to settle the level and
                     # the highest frequencies; 0 = off. 1 with clarity_weight = 0: trained on similarity only
 frame_scale = 0.003 # its typical size
+snr_weight = 0.0 # loss weight of the output's SNR against the target, in the waveform; 0 = off. The two terms above
+                 # hardly see the phase, so with this off a model can sound clear and still have a low SNR
+snr_scale = 5.0 # its typical size, dB below snr_goal
+snr_goal = 30.0 # dB from where on a better SNR hardly counts
+words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech recognizer writes down the target and tells
+                   # how badly the output fits those letters: worst where it clearly says something else, or speaks
+                   # where the target is silent. Training only; downloads 360 MB the first time
+words_scale = 1.0 # its typical size, nats per letter
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
+resume = false # true: carry on a training that was cut off from its last finished epoch, kept in resume.pt in
+               # output_dir (about three times the model), which is deleted when the training is done
 
 [scene]
 # The simulated recordings twomic/make_scenes.py writes: a talker and noise in
