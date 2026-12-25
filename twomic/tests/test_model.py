@@ -18,7 +18,7 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser import model as mono_model, pipeline  # noqa: E402
-from twomic.inputs import enhance, features, n_inputs, split_output  # noqa: E402
+from twomic.inputs import enhance, features, n_inputs  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
@@ -130,17 +130,6 @@ def loss_prefers_the_target():
         ok &= (near < 0.05 * far and terms["estoi"] > 0.99
                and all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters()))
     return bool(ok)
-
-
-def output_splits_into_speech_and_noise():
-    ok = True
-    for case in CASES + MERGED:
-        cfg = settings(case)
-        model, wavs = make_model(cfg).eval(), audio(mics=len(cfg["twomic"]["mics"]))
-        with torch.no_grad():
-            speech, noise = split_output(model, wavs, audio(seed=2)[0], cfg)
-            ok &= (speech + noise - enhance(model, wavs, cfg)).abs().max().item() < 1e-5
-    return ok
 
 
 def voice(seconds=2.0, sr=16000):
@@ -261,7 +250,6 @@ CHECKS = {
     "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
     "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
     "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
-    "output splits into speech and noise": output_splits_into_speech_and_noise,
     "target: compressed, de-essed, same level": target_is_a_mastered_voice,
     "output doesn't depend on later sound": later_sound_changes_nothing,
     "checkpoint: same output, settings kept": checkpoints_come_back,

@@ -7,10 +7,10 @@ the clean talker at microphone 0 (higher is better, except for the error):
   SIG, OVRL    DNSMOS: how clear the voice and the whole sound are to a
                listener, 1..5, guessed by a network without the clean speech
                (only if the model of data.dnsmos_model is there, docs/datasets.md)
-  S/N          dB of speech over noise that is left, however the speech itself
-               was changed: what the model did, done to each of them alone
   SNR, SI-SDR  dB of clean speech over everything that differs from it, so a
                voice changed on purpose scores low
+  SNR-p        SNR against the compressed and de-essed voice, the one to judge a
+               model with twomic.target = "processed" by
   PESQ         as in src/evaluate.py
   error        mean squared difference of the log1p magnitudes
 
@@ -30,14 +30,14 @@ from denoiser.dnsmos import DNSMOS
 from denoiser.features import analysis
 from evaluate import compute_stoi, score_pair, scorer
 
-from .inputs import enhance, split_output
+from .inputs import enhance
 from .model import describe, load_checkpoint
 from .settings import load_settings
 from .target import processed
 from .train import as_float, load_scenes
 
 COLUMNS = {"estoi": ("ESTOI", 3), "estoi_p": ("ESTOI-p", 3), "stoi": ("STOI", 3), "sig": ("SIG", 2),
-           "ovrl": ("OVRL", 2), "s_n": ("S/N", 2), "snr": ("SNR", 2), "si_sdr": ("SI-SDR", 2),
+           "ovrl": ("OVRL", 2), "snr_p": ("SNR-p", 2), "snr": ("SNR", 2), "si_sdr": ("SI-SDR", 2),
            "pesq": ("PESQ", 3), "error": ("error", 5)}
 
 
@@ -68,13 +68,13 @@ def score(clean, est, cfg):
 
 
 def score_all(outputs, scenes, goals, cfg, dnsmos, pool):
-    """outputs: [(sound, speech in it, noise in it)] per scene -> [scores]."""
+    """outputs: the sound per scene -> [scores]."""
     sr = cfg["data"]["sample_rate"]
     slow = [pool.submit(perceived, clean.numpy(), goal, est.numpy(), sr)
-            for (_, clean), goal, (est, _, _) in zip(scenes, goals, outputs)]
+            for (_, clean), goal, est in zip(scenes, goals, outputs)]
     rows = []
-    for (_, clean), (est, speech, noise) in zip(scenes, outputs):
-        rows.append(score(clean, est, cfg) | {"s_n": ratio_db(speech, noise)})
+    for (_, clean), goal, est in zip(scenes, goals, outputs):
+        rows.append(score(clean, est, cfg) | {"snr_p": snr(torch.from_numpy(goal), est)})
         if dnsmos:
             mos = dnsmos(est.numpy())
             rows[-1] |= {"sig": mos["SIG"], "ovrl": mos["OVRL"]}
@@ -99,17 +99,16 @@ def main(argv=None):
     model_file = resolve_path(cfg["data"]["dnsmos_model"])
     dnsmos = DNSMOS(model_file) if model_file.exists() else None
     with scorer() as pool:
-        noisy = [(n[:, 0].contiguous(), clean, n[:, 0] - clean) for n, clean in scenes]
+        noisy = [n[:, 0].contiguous() for n, _ in scenes]
         rows = {"noisy": score_all(noisy, scenes, goals, cfg, dnsmos, pool)}
         for path, (model, own) in loaded.items():
             model.eval()
             print(f"{path}: {describe(own)}")
             outputs = []
             with torch.no_grad():
-                for heard, clean in scenes:
+                for heard, _ in scenes:
                     wavs = heard.T[own["twomic"]["mics"]].contiguous().to(device)
-                    outputs.append(tuple(w.cpu() for w in (enhance(model, wavs, own),
-                                                           *split_output(model, wavs, clean.to(device), own))))
+                    outputs.append(enhance(model, wavs, own).cpu())
             rows[path] = score_all(outputs, scenes, goals, cfg, dnsmos, pool)
     if args.json:
         with open(args.json, "w") as f:

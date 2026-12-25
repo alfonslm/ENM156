@@ -68,9 +68,11 @@ as recorded (`"clean"`).
 
 **Scores:** `evaluate.py` lists ESTOI, against the clean voice and against the
 processed one, STOI, PESQ, and DNSMOS if its model is downloaded
-(`docs/datasets.md`). *S/N* is the ratio of speech to noise that is left: what
-the model did, done to the speech and to the noise alone. Plain SNR and SI-SDR
-also count every change to the voice as an error, wanted or not.
+(`docs/datasets.md`). *SNR-p* is the SNR against the processed voice, for models
+trained towards it: the plain SNR and SI-SDR count that change to the voice as
+an error. `model.mask_bound` limits both: 1.0, `config.toml`'s, never turns any
+frequency up, so that at 6 and 8 ms even a perfect model stays at about 16 dB SNR
+in scenes at -3 dB; with 1.5 it would reach about 30.
 
 **Delay:** a frame delays the sound by its own length. `config.toml`'s 512
 samples are 32 ms; `stft.n_fft=128` with `stft.hop=64` is 8 ms and 96 with 48 is

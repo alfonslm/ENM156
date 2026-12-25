@@ -134,7 +134,7 @@ def scoring(tmp, rng):
     (noisy, model) = results.values()
     return same["error"] == 0 < perfect["error"] and same["si_sdr"] > 60 and (
         abs(loud["snr"] + 3) < 0.01) and model["error"] < noisy["error"] and (
-        {"estoi", "estoi_p", "s_n", "pesq"} <= set(model) and "noisy" in out.getvalue())
+        {"estoi", "estoi_p", "snr_p", "pesq"} <= set(model) and "noisy" in out.getvalue())
 
 
 def denoising_a_file(tmp, rng):

@@ -46,15 +46,3 @@ def run_model(model, wavs, cfg):
 
 def enhance(model, wavs, cfg):
     return run_model(model, wavs, cfg)[0]
-
-
-def split_output(model, wavs, clean, cfg):
-    """(speech, noise) in the output: what the model did to each frequency of
-    microphone 0 at each moment, done to the talker and to the noise alone.
-    The two add up to enhance()'s output."""
-    stft = cfg["stft"]
-    spec, x = features(wavs, cfg)
-    out = pipeline.output_spec(model(x), x, spec, cfg)
-    gain = out * spec.conj() / (spec.abs() ** 2).clamp(min=1e-12)
-    parts = (clean, wavs[..., 0, :] - clean)
-    return tuple(synthesis(gain * analysis(p, stft["n_fft"], stft), stft, wavs.shape[-1]) for p in parts)
