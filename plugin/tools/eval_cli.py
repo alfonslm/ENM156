@@ -6,14 +6,14 @@ printed precision).
 
   python plugin/tools/export.py runs/default/model.pt out/            # -> out/model.bin
   python plugin/tools/eval_cli.py plugin/build/cli/denoise out/model.bin --num-clips 100 [--stream]
-  python evaluate.py --model runs/default/model.pt --num-clips 100 --set data.device=cpu
+  python src/evaluate.py --model runs/default/model.pt --num-clips 100 --set data.device=cpu
 
 Every noisy clip (and, like evaluate.py, every clean clip: the "clean->model"
 row) is written as a 32-bit float WAV, denoised by the tool and read back.
 Clips, splits and --every work as in evaluate.py (same config.toml /
 config.local.toml, same --set). --stream runs the tool's real-time path.
 
-Only reads denoiser/ and evaluate.py; changes nothing there.
+Only reads src/denoiser/ and src/evaluate.py; changes nothing there.
 """
 import argparse
 import subprocess
@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.config import add_config_args, load_config  # noqa: E402
 from denoiser.data import load_pairs, split_files  # noqa: E402
 from evaluate import evaluate_model, print_results  # noqa: E402

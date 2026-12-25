@@ -1,0 +1,42 @@
+name: Check PRs
+
+# Runs .github/scripts/check_prs.py: a PR that isn't ready to be merged fails this check and
+# gets a comment saying what blocks it and how to fix each.
+on:
+  pull_request:
+    # converted_to_draft too, so a PR that goes back to being a draft loses the comment
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+  # No workflow_dispatch: a run started by hand reports its check on the commit it runs on,
+  # not on the PRs, so the comments it changed wouldn't match their checks. To see which
+  # open PRs are blocked, run check_prs.py --all --dry-run.
+
+permissions:
+  contents: read
+  issues: read  # the issues a PR closes or waits for
+  pull-requests: write  # the comment on the PR
+
+# One run at a time per PR, so two quick edits can't both post a comment.
+concurrency:
+  group: check-prs-${{ github.event.pull_request.number }}
+
+jobs:
+  check-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: pip install "pyyaml>=6.0"
+
+      - name: Check the PR
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: python .github/scripts/check_prs.py "$PR"

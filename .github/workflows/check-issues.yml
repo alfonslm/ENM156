@@ -1,0 +1,48 @@
+name: Check issues
+
+# Runs .github/scripts/check_issues.py: issues missing sections their type needs get the
+# "bad description" label and a comment saying what's wrong.
+on:
+  issues:
+    types: [opened, edited, reopened, typed, untyped]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print what would change
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time per issue, so two quick edits can't both post a comment.
+concurrency:
+  group: check-issues-${{ github.event.issue.number || 'all' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: pip install "pyyaml>=6.0"
+
+      - name: Check the issue
+        if: github.event_name == 'issues'
+        env:
+          ISSUE: ${{ github.event.issue.number }}
+        run: python .github/scripts/check_issues.py "$ISSUE"
+
+      - name: Check every open issue
+        if: github.event_name == 'workflow_dispatch'
+        run: python .github/scripts/check_issues.py --all ${{ inputs.dry_run && '--dry-run' || '' }}

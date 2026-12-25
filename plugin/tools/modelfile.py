@@ -10,6 +10,7 @@ them. Specification: plugin/tools/README.md, "Model file".
   model, cfg = rebuild(path)                  # back, as the PyTorch model
 """
 import copy
+import json
 import math
 import sys
 from pathlib import Path
@@ -17,15 +18,20 @@ from pathlib import Path
 import numpy as np
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.config import MODEL_SECTIONS  # noqa: E402
-from denoiser.model import make_model, model_type  # noqa: E402
+from denoiser.model import make_model  # noqa: E402
 from denoiser.pipeline import io_sizes, is_complex, mag_input, n_freq, out_activation  # noqa: E402
 
 import tensorfile  # noqa: E402
 
 KIND = "denoiser-model"
 KIND_VERSION = 1
+
+# Settings of the spiking network newer than the first model files, with the
+# values that give the network those files hold: the only one the plugin runs
+SNN_ADDED = {"skip": False, "norm": False, "init_gain": 1.0, "spiking": True, "surrogate": "fast_sigmoid"}
+SNN_UNSUPPORTED = ("skip", "norm", "spiking")  # the others only change training
 
 
 class Unsupported(SystemExit):
@@ -36,6 +42,13 @@ def check_supported(cfg):
     if cfg["model"].get("filterbank"):
         raise Unsupported(f"model.filterbank is set ({cfg['model']['filterbank']!r}): the plugin only "
                           "supports STFT models; filterbank models can't be exported")
+    if cfg["model"].get("type") == "snn":
+        for name in SNN_UNSUPPORTED:
+            plain = SNN_ADDED[name]
+            if cfg["snn"].get(name, plain) != plain:
+                raise Unsupported(f"snn.{name} = {json.dumps(cfg['snn'][name])}: the plugin doesn't have this part of "
+                                  f"the spiking network yet; it can run models trained with snn.{name} = "
+                                  f"{json.dumps(plain)}")
 
 
 def layouts(cfg):
@@ -94,7 +107,7 @@ def _mat(t):
 
 def net_and_tensors(model, cfg):
     """-> (description of the network for the header, [(name, tensor)] in forward order)."""
-    kind = model_type(cfg)
+    kind = cfg["model"]["type"]
     tensors = []
     if kind == "mlp":
         linears = [m for m in model.net if isinstance(m, torch.nn.Linear)]
@@ -121,6 +134,8 @@ def net_and_tensors(model, cfg):
         return {"type": "tcn", "channels": model.inp.out_channels, "kernel": model.blocks[0].conv.kernel_size[0],
                 "blocks": blocks, "layer_norm_eps": model.norm.eps, "context": model.context}, tensors
     # snn
+    if not model.input_mask.all():
+        raise Unsupported("this spiking network has pruned inputs (prune.py), which the plugin doesn't have yet")
     for i, lif in enumerate(model.neurons):
         tensors += [(f"layer{i}.weight", _mat(model.inputs[i].weight)), (f"layer{i}.bias", _mat(model.inputs[i].bias)),
                     (f"layer{i}.decay", lif.decay.detach().float())]
@@ -186,6 +201,7 @@ def rebuild(path):
     -> (model in eval mode, cfg with data.sample_rate and the model sections)."""
     header, tensors = read(path)
     cfg = copy.deepcopy(header["config"])
+    cfg["snn"] = {**SNN_ADDED, **cfg["snn"]}
     cfg["data"] = {"sample_rate": header["derived"]["sample_rate"]}
     model = make_model(cfg)
     t = {name: torch.from_numpy(a) for name, a in tensors.items()}

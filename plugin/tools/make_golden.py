@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.config import merge  # noqa: E402
 from denoiser.model import describe_model, make_model  # noqa: E402
 
@@ -30,7 +30,7 @@ import vectors  # noqa: E402
 GOLDEN = Path(__file__).resolve().parents[1] / "tests" / "golden"
 SAMPLE_RATE = 16000
 SECONDS = 0.1  # 1600 samples: longer than the 1280-sample long window, short enough to keep the folder small
-DEFAULT_STFT = {"n_fft": 128, "hop": 80, "long_factor": 10, "causal": True}  # as config.toml
+DEFAULT_STFT = {"n_fft": 128, "hop": 80, "long_factor": 10, "causal": True}  # config.toml's until December 2026
 MLP = {"hidden": [24, 16]}  # unequal sizes: a transposed weight can't go unnoticed
 TCN_SMALL = {"channels": 12, "kernel": 3, "dilations": [1, 2, 4, 8]}  # context 31 frames
 TCN_DEFAULT_CONTEXT = {"channels": 12, "kernel": 3, "dilations": [1, 2, 4, 8, 16, 32]}  # context 127, as config.toml
@@ -46,7 +46,7 @@ BASE = {
               "mag_input": True, "mask_bound": 1.0, "filterbank": ""},
     "tcn": {"channels": 256, "kernel": 3, "dilations": [1, 2, 4, 8, 16, 32]},
     "snn": {"hidden": [256, 256, 256], "recurrent": False, "decay": 0.9, "readout_decay": 0.5, "learn_decay": True,
-            "threshold": 1.0, "surrogate_slope": 25, "steps_per_frame": 1, "rate_weight": 0.0},
+            "threshold": 1.0, "surrogate_slope": 25, "steps_per_frame": 1, "rate_weight": 0.0, **modelfile.SNN_ADDED},
 }
 
 # name, settings changed from BASE (data.sample_rate fixed at 16 kHz), what it exercises,

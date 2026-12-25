@@ -15,7 +15,7 @@ error is above 1e-4, except for SNN runs that come within 1e-5 of the
 threshold: there a spike can flip between any two float implementations,
 and such a run is reported but not counted.
 
-Only reads denoiser/; changes nothing there.
+Only reads src/denoiser/; changes nothing there.
 """
 import argparse
 import copy
@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.config import load_config, merge  # noqa: E402
 from denoiser.model import describe_model, make_model  # noqa: E402
 from denoiser.pipeline import enhance, features  # noqa: E402
@@ -126,7 +126,8 @@ def main():
     out = args.out or Path(tempfile.mkdtemp(prefix="check_cli_"))
     out.mkdir(parents=True, exist_ok=True)
 
-    base = load_config()
+    # sizes from config.toml; the spiking network without the parts the plugin doesn't have (modelfile.py)
+    base = merge(load_config(), {"snn": dict(modelfile.SNN_ADDED)})
     sr = base["data"]["sample_rate"]
     # two different clips, as the two channels of one stereo file
     clips = [vectors.synthetic_clip(sr, args.seconds, seed=s) for s in (11, 12)]

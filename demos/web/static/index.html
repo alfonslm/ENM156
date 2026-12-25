@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SNN denoiser demo</title>
+  <script>
+    // The theme before the page draws, so it doesn't flash the other one: the saved
+    // choice, or else the system's setting (theme.js keeps it up to date).
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "";
+    } catch {} // site data blocked: the system's setting
+    if (!document.documentElement.dataset.theme) {
+      document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  </script>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header>
+    <h1>SNN denoiser demo</h1>
+    <button id="theme-switch" type="button">Light or dark</button>
+  </header>
+
+  <section id="setup">
+    <h2>Microphone</h2>
+    <p id="mic-error" class="error" hidden></p>
+    <button id="mic-allow" type="button">Allow microphone</button>
+
+    <div id="mic-controls" hidden>
+      <label>Microphone
+        <select id="mic-select"></select>
+      </label>
+      <div class="meter" role="meter" aria-label="Microphone level">
+        <div id="meter-bar"></div>
+      </div>
+      <span id="meter-db">-∞ dB</span>
+      <p id="processing"></p>
+    </div>
+
+    <fieldset id="output">
+      <legend>You listen with</legend>
+      <label><input type="radio" name="output" value="headphones"> Headphones: hear the demo live while recording</label>
+      <label><input type="radio" name="output" value="speakers" checked> Speakers: hear it after recording, so the microphone doesn't pick it up</label>
+    </fieldset>
+  </section>
+
+  <section id="noise" hidden>
+    <h2>Noise</h2>
+    <label><input type="checkbox" id="add-noise" checked> Add noise. Off uses the microphone as it is.</label>
+    <div id="mix">
+      <div id="sliders"></div>
+      <button id="random-mix" type="button">Random mix</button>
+      <span id="seed"></span>
+      <label><input type="checkbox" id="preview"> Hear the noise on its own</label>
+      <p id="snr"></p>
+      <p id="noise-error" class="error" hidden></p>
+    </div>
+  </section>
+
+  <section id="listen" hidden>
+    <h2>Listen</h2>
+    <div id="models">
+      <label>Model A <select id="model-a"></select></label>
+      <span id="model-a-info"></span>
+      <label>Model B <select id="model-b"></select></label>
+      <span id="model-b-info"></span>
+    </div>
+    <button id="record" type="button">Record</button>
+    <span id="take-time"></span>
+    <span id="take-status"></span>
+    <p id="record-error" class="error" hidden></p>
+    <div id="player" hidden>
+      <button id="play" type="button">Play</button>
+      <button id="rewind" type="button">Back to the start</button>
+      <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Position in the take">
+      <span id="position"></span>
+    </div>
+    <fieldset id="streams">
+      <legend>Hear</legend>
+      <label><input type="radio" name="stream" value="voice"> Voice</label>
+      <label><input type="radio" name="stream" value="noise"> Noise</label>
+      <label><input type="radio" name="stream" value="noisy" checked> Noisy</label>
+      <label><input type="radio" name="stream" value="a"> Model A</label>
+      <label><input type="radio" name="stream" value="b"> Model B</label>
+    </fieldset>
+  </section>
+
+  <section id="charts" hidden>
+    <h2>What the models do</h2>
+    <p id="stand-in" class="error" hidden>Stand-in server: every stream is the microphone, and the stats are made up.</p>
+    <h3>Spectrograms, 0 to 8 kHz, <span id="spec-span">the last 6 s</span></h3>
+    <figure><figcaption>Noisy</figcaption><canvas id="spec-noisy" width="600" height="128"></canvas></figure>
+    <figure><figcaption>Model A</figcaption><canvas id="spec-a" width="600" height="128"></canvas></figure>
+    <figure><figcaption>Model B</figcaption><canvas id="spec-b" width="600" height="128"></canvas></figure>
+
+    <h3>Spikes: each neuron a row, each frame a column</h3>
+    <figure id="spikes-a" hidden>
+      <figcaption>Model A: <span id="spike-rate-a"></span></figcaption>
+      <canvas id="raster-a" width="600" height="128"></canvas>
+    </figure>
+    <figure id="spikes-b" hidden>
+      <figcaption>Model B: <span id="spike-rate-b"></span></figcaption>
+      <canvas id="raster-b" width="600" height="128"></canvas>
+    </figure>
+
+    <h3>Energy</h3>
+    <p class="estimate">An estimate: operation counts times the energy per operation set in <code>[energy]</code> in config.toml (by default 45 nm figures, Horowitz 2014), for hardware built for each model. Not a measurement of this computer.</p>
+    <figure>
+      <p><span class="key model-a"></span>Model A: <span id="energy-a"></span></p>
+      <p><span class="key model-b"></span>Model B: <span id="energy-b"></span></p>
+      <p id="energy-ratio"></p>
+    </figure>
+    <figure>
+      <figcaption>Power</figcaption>
+      <canvas id="power-chart" width="600" height="160"></canvas>
+    </figure>
+    <figure>
+      <figcaption>What the energy goes to</figcaption>
+      <table>
+        <thead><tr><th></th><th>Model A</th><th>Model B</th></tr></thead>
+        <tbody id="parts"></tbody>
+      </table>
+    </figure>
+  </section>
+</body>
+</html>

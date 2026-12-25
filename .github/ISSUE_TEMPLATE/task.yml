@@ -1,0 +1,54 @@
+name: Task
+description: A concrete piece of work with known steps.
+type: Task
+projects: ["supersonic-lumina/1"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Keep it small enough for one PR. Still working out what to build? Use the Feature template
+        instead.
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why is this needed? Linking the Feature or Bug it belongs to is enough.
+      placeholder: >-
+        Spiking networks trained through time can get rare, huge gradients, and one bad batch can
+        wreck a training run.
+    validations:
+      required: true
+      min_length: 10
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The concrete work, as a checklist. Name the files and settings involved.
+      placeholder: |-
+        - [ ] Add grad_clip = 0.0 to [train] in config.toml
+        - [ ] Clip the gradients in train.py and train_pesq.py before opt.step()
+        - [ ] Log the mean gradient norm in the epoch line
+    validations:
+      required: true
+      min_length: 20
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What a reviewer can check to confirm it's finished.
+      placeholder: |-
+        - [ ] With grad_clip = 0, a run gives the same results as before
+        - [ ] --set train.grad_clip=1.0 trains and saves a model with both scripts
+    validations:
+      required: true
+      min_length: 20
+
+  - type: input
+    id: depends
+    attributes:
+      label: Depends on
+      description: Issues or PRs that must be finished first, and why.
+      placeholder: "#58, which changes how settings are checked"

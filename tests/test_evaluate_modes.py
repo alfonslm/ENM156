@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 import soundfile as sf
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import evaluate  # noqa: E402
 from denoiser.config import load_config, merge  # noqa: E402
 from denoiser.model import make_model, save_checkpoint  # noqa: E402
@@ -101,7 +101,7 @@ def main():
                             "--set", f"data.test_dir={data}", "--set", cpu], cache)
         checks["--model: runs the model over the test clips"] = (
             code == 0 and f"Evaluating {tmp / 'model.pt'} on up to 2 test clips" in out
-            and "clean->model" in out and "cost:" in out and cache.exists())
+            and "clean->model" in out and "cost, " in out and cache.exists())
 
         code, out, err = run(["--model", str(tmp / "model.pt"), "--samples-dir", str(tmp / "other")], cache)
         checks["--model with --samples-dir: an error"] = (

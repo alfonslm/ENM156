@@ -9,10 +9,10 @@ file the C++ plugin reads (format: plugin/tools/README.md).
       also writes out/vectors.bin: test vectors of this model on a short
       synthetic clip (or the first second of clip.wav), as in the golden set
   --realtime   refuse centred (stft.causal = false) models instead of marking them offline-only
-  --set data.sample_rate=16000   the sample rate isn't stored in checkpoints:
-               it comes from config.toml / config.local.toml unless set here
+  --set data.sample_rate=16000   the sample rate comes from config.toml /
+               config.local.toml unless set here; a checkpoint that stores another stops
 
-Only reads denoiser/; changes nothing there.
+Only reads src/denoiser/; changes nothing there.
 """
 import argparse
 import json
@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.config import add_config_args, load_config  # noqa: E402
 from denoiser.model import describe_model, load_checkpoint  # noqa: E402
 
