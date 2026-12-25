@@ -8,6 +8,7 @@ WAV file. No dataset is needed.
 import contextlib
 import io
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -18,7 +19,7 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import ParquetWriter  # noqa: E402
-from twomic import denoise, evaluate, make_scenes, words  # noqa: E402
+from twomic import denoise, evaluate, get_dns4, make_scenes, words  # noqa: E402
 from twomic.model import load_checkpoint, make_model  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.train import Loss, load_scenes, train, validate, with_target  # noqa: E402
@@ -166,6 +167,33 @@ def denoising_a_file(tmp, rng):
             and refused(denoise.main, [str(tmp / "one.wav"), str(tmp / "x.wav"), *model], says="microphone"))
 
 
+def dns4_part(tmp, rng):
+    """The start of an archive, cut off in the middle: whole recordings come out, and make scenes."""
+    folders = {}
+    for kind, name in (("speech", "clean/book_1_chp_2_reader_{:05d}_0.wav"), ("noise", "noise/{}.wav")):
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:bz2") as tar:
+            for n in range(60):
+                sound = 0.05 * rng.normal(size=6 * SR) if kind == "noise" else speech(rng, 6) + 1e-3 * rng.normal(size=6 * SR)
+                wav = io.BytesIO()
+                sf.write(wav, np.repeat(sound, 3), 3 * SR, format="WAV", subtype="PCM_16")
+                member = tarfile.TarInfo(name.format(n % 6))
+                member.size = len(wav.getvalue())
+                tar.addfile(member, io.BytesIO(wav.getvalue()))
+        folders[kind] = tmp / "dns4" / kind
+        folders[kind].mkdir(parents=True)
+        part = packed.getvalue()[:len(packed.getvalue()) * 3 // 4]
+        count, _ = get_dns4.save(io.BytesIO(part), kind, "part", folders[kind])
+        if not 40 <= count <= 45:
+            return False
+    get_dns4.join_held_out(folders["noise"])
+    quietly(make_scenes.main, [str(tmp / "dns4" / "scenes"), "train", "--count", "4", "--val-count", "2", "--val-speakers", "1",
+                               "--speech", str(folders["speech"]), "--noise", str(folders["noise"]), "--set", "scene.seconds=1.5"])
+    names = {path.name.split("_")[0] for path in folders["speech"].iterdir()}
+    return (names == {f"{n:05d}" for n in range(6)} and len(rows(tmp / "dns4" / "scenes", "val")) == 2
+            and [p.name for p in folders["noise"].glob("joined*")] == ["joined_000.wav"])
+
+
 def mono_data_refused(tmp, rng):
     cfg = load_settings([f"twomic.scenes_dir={tmp / 'vb'}"])
     return refused(load_scenes, cfg, "train", 0, says="one-microphone") and refused(
@@ -179,6 +207,7 @@ CHECKS = {  # in this order: later ones use what earlier ones made
     "scoring": scoring,
     "counting right and wrong words": counting_words,
     "denoising a WAV file": denoising_a_file,
+    "scenes from a part of DNS-4": dns4_part,
     "refused: one-microphone data, empty folder": mono_data_refused,
 }
 
