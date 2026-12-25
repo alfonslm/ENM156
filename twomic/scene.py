@@ -1,0 +1,198 @@
+"""
+Simulated recordings of two microphones: a talker roughly in front, noise
+sources around the room, background noise from every direction, and the
+room's echoes. The microphones are close together, so what tells directions
+apart is mostly arrival times of a fraction of a sample: those are kept
+exact (windowed sinc, or a phase shift).
+
+Echoes: the first EARLY seconds by the image method (each wall is a mirror,
+Allen & Berkley 1979), then a tail of decaying noise that is as alike at the
+two microphones as sound from every direction is.
+"""
+import numpy as np
+from scipy.signal import fftconvolve
+
+from denoiser.make_mixtures import active_power
+
+C = 343.0  # speed of sound, m/s
+EARLY = 0.06  # s of echoes computed one by one
+TAPS = 64  # length of the fractional-delay filter
+LEAD = TAPS // 2  # samples cut from the start of every response, so a delay of 0 stays 0
+
+
+# ---------------------------------------------------------------- rooms
+
+
+def reflection(room, rt60):
+    """Share of the pressure a wall gives back, for the asked decay time (Eyring's formula)."""
+    if not rt60:
+        return 0.0
+    x, y, z = room
+    surface = 2 * (x * y + y * z + x * z)
+    return np.sqrt(np.exp(-0.161 * x * y * z / (surface * rt60)))
+
+
+def images(room, source, wall, reach):
+    """Positions and gains of the source and its mirror images within `reach` m of the room."""
+    if not wall:
+        return source[None], np.ones(1)
+    axes = []
+    for size, pos in zip(room, source):
+        n = np.arange(-int(reach / (2 * size)) - 1, int(reach / (2 * size)) + 2)
+        # an even number of reflections gives 2 n size + pos, an odd one 2 n size - pos
+        axes.append((np.concatenate([2 * n * size + pos, 2 * n * size - pos]),
+                     np.concatenate([abs(2 * n), abs(2 * n - 1)])))
+    (px, nx), (py, ny), (pz, nz) = axes
+    grid = np.stack(np.meshgrid(px, py, pz, indexing="ij"), -1).reshape(-1, 3)
+    bounces = (nx[:, None, None] + ny[None, :, None] + nz[None, None, :]).reshape(-1)
+    return grid, wall ** bounces
+
+
+def room_response(room, source, mics, rt60, sr, rng):
+    """Impulse responses (len(mics), samples) from a source to the microphones."""
+    wall = reflection(room, rt60)
+    places, gains = images(room, source, wall, C * EARLY)
+    early = round(EARLY * sr)
+    length = max(early, round(rt60 * sr)) if wall else early
+    h = np.zeros((len(mics), length + 2 * TAPS))
+    for row, mic in zip(h, mics):
+        distance = np.linalg.norm(places - mic, axis=1)
+        near = distance < C * EARLY
+        delay, gain = distance[near] / C * sr, gains[near] / distance[near]
+        first = np.floor(delay).astype(int) - LEAD + 1  # of the TAPS samples around the arrival
+        at = first[:, None] + np.arange(TAPS)
+        off = at - delay[:, None]
+        pulse = np.sinc(off) * np.cos(np.pi * off / TAPS) ** 2
+        np.add.at(row, at + LEAD, gain[:, None] * pulse)
+    h = h[:, LEAD:LEAD + length]
+    if length > early:
+        add_tail(h, mics, rt60, early, sr, rng)
+    return h
+
+
+def add_tail(h, mics, rt60, early, sr, rng):
+    """Continues the responses from sample `early` on with decaying diffuse noise."""
+    noise = coherent_noise(np.linalg.norm(mics[1] - mics[0]), h.shape[1], sr, rng)
+    decay = 10 ** (-3 * np.arange(h.shape[1]) / (rt60 * sr))
+    join = slice(early - round(0.015 * sr), early)  # where both parts must have the same energy
+    level = np.sqrt((h[:, join] ** 2).mean() / (decay[join] ** 2).mean())
+    h[:, early:] = (level * decay * noise)[:, early:]
+
+
+def coherent_noise(spacing, n, sr, rng):
+    """(2, n) white noise as alike at two points as a diffuse field makes it: sinc(2 f d / c)."""
+    alike = np.sinc(2 * np.fft.rfftfreq(n, 1 / sr) * spacing / C)
+    a, b = np.fft.rfft(rng.normal(size=(2, n)))
+    return np.stack([np.fft.irfft(a, n), np.fft.irfft(alike * a + np.sqrt(1 - alike ** 2) * b, n)])
+
+
+# ---------------------------------------------------------------- noise
+
+
+class NoisePool:
+    """Mono noise recordings, {name: samples}. piece() is a random part of one."""
+
+    def __init__(self, recordings):
+        self.recordings = recordings
+
+    def pick(self, length, rng):
+        long_enough = sorted(k for k, wav in self.recordings.items() if len(wav) >= length)
+        if not long_enough:
+            raise SystemExit(f"No noise recording is as long as a scene ({length} samples)")
+        return long_enough[rng.integers(len(long_enough))]
+
+    def piece(self, name, length, rng):
+        wav = self.recordings[name]
+        start = rng.integers(len(wav) - length + 1)
+        return wav[start:start + length]
+
+
+def on_sphere(n, rng):
+    v = rng.normal(size=(n, 3))
+    return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
+def diffuse(pool, name, length, spacing, axis, directions, sr, rng):
+    """(2, length): different parts of one recording from random directions all
+    around at once. axis points from microphone 1 to microphone 0."""
+    omega = 2 * np.pi * np.fft.rfftfreq(length, 1 / sr)
+    total = np.zeros((2, len(omega)), complex)
+    for towards in on_sphere(directions, rng):  # unit vector to where the sound comes from
+        part = np.fft.rfft(pool.piece(name, length, rng))
+        total += part, part * np.exp(-1j * omega * spacing * (towards @ axis) / C)
+    return np.fft.irfft(total, length)
+
+
+# ---------------------------------------------------------------- scenes
+
+
+def in_front(axis, max_angle, rng):
+    """A direction at most max_angle degrees from axis."""
+    angle = np.deg2rad(rng.uniform(0, max_angle)) if max_angle else 0.0
+    side = np.cross(axis, on_sphere(1, rng)[0])
+    side /= np.linalg.norm(side)
+    return np.cos(angle) * axis + np.sin(angle) * side
+
+
+def place(room, margin, rng):
+    return rng.uniform(margin, room - margin)
+
+
+def talker_and_mics(room, s, rng):
+    """Positions of the talker and both microphones, all inside the room."""
+    while True:
+        heading = rng.uniform(0, 2 * np.pi)
+        axis = np.array([np.cos(heading), np.sin(heading), 0.0])
+        mic = place(room, 0.4, rng)
+        distance = rng.uniform(*s["talker_distance"])
+        talker = mic + distance * in_front(axis, s["talker_angle"], rng)
+        if np.all((talker > 0.2) & (talker < room - 0.2)):
+            return talker, np.stack([mic, mic - s["spacing"] * axis]), axis, distance
+
+
+def rms(x):
+    return np.sqrt((x ** 2).mean()) + 1e-12
+
+
+def played(wav, response):
+    """(2, len(wav)): the sound arriving at both microphones."""
+    return fftconvolve(wav[None], response, axes=1)[:, :len(wav)]
+
+
+def imperfect(wav, gain_db, phase_deg):
+    """The second microphone's level and phase error."""
+    turn = 10 ** (gain_db / 20) * np.exp(1j * np.deg2rad(phase_deg))
+    return np.fft.irfft(np.fft.rfft(wav) * turn, len(wav))
+
+
+def make_scene(speech, pool, cfg, rng):
+    """One scene around a mono speech clip. Returns the microphones' signals
+    (samples, 2), the clean talker at microphone 0 with its echoes (what a
+    model should give: it removes noise, not the room), and what was drawn."""
+    s, sr, length = cfg["scene"], cfg["data"]["sample_rate"], len(speech)
+    room = rng.uniform(s["room_min"], s["room_max"])
+    rt60 = rng.uniform(*s["rt60"])
+    talker, mics, axis, distance = talker_and_mics(room, s, rng)
+    voice = played(speech, room_response(room, talker, mics, rt60, sr, rng))
+    voice *= 10 ** (s["speech_level"] / 20) / np.sqrt(active_power(voice[0], sr))
+
+    kind = pool.pick(length, rng)
+    around = diffuse(pool, kind, length, s["spacing"], axis, s["directions"], sr, rng)
+    noise, kinds = around / rms(around[0]), [kind]
+    for _ in range(rng.integers(s["point_noises"][0], s["point_noises"][1] + 1)):
+        kind = pool.pick(length, rng)
+        source = played(pool.piece(kind, length, rng), room_response(room, place(room, 0.3, rng), mics, rt60, sr, rng))
+        noise += rng.uniform(0.3, 2.0) * source / rms(source[0])
+        kinds.append(kind)
+    snr = rng.uniform(*s["snr"])
+    noise *= np.sqrt(active_power(voice[0], sr)) / rms(noise[0]) * 10 ** (-snr / 20)
+
+    gain_db, phase_deg = rng.normal(0, s["mic_gain_db"]), rng.normal(0, s["mic_phase_deg"])
+    heard = voice + noise
+    heard[1] = imperfect(heard[1], gain_db, phase_deg)
+    heard += rng.normal(0, 10 ** (s["self_noise_db"] / 20), heard.shape)
+    clean = voice[0]
+    down = min(1.0, 0.99 / abs(heard).max())  # turned down if it would clip, as make_mixtures does
+    info = {"snr": snr, "rt60": rt60, "distance": distance, "noise": ",".join(kinds),
+            "mic_gain_db": gain_db, "gain": down}
+    return (heard * down).T, clean * down, info
