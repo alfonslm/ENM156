@@ -20,7 +20,7 @@ trainer = "stereo"
 arguments = ["--count", "8000", "--val-count", "100"]
 
 # --- Bigger: 1024 channels, about 25 M weights, for the best one-ear and the 2+2 stereo setup. Twice the recordings,
-# since so many weights learn a few by heart; a lower lr and a limit on the gradient, since they go astray more easily ---
+# since so many weights learn a few by heart; a lower lr and a limit on the gradient, since they go astray more easily.
 [[job]]
 name = "tcn_3mic_behind_8ms_1024"
 recordings = "twomic_8000"
@@ -33,16 +33,33 @@ recordings = "stereo_8000"
 settings = ["stereo.mics=[0,1]", "model.type='tcn'", "model.mask_bound=1.5", "stft.long_factor=0", "stft.n_fft=128",
             "stft.hop=64", "tcn.channels=1024", "train.epochs=20", "train.lr=0.0005", "train.grad_clip=5.0"]
 
+# --- Trained on how much noise is left, not on a clarity score. A pause_weight of 0.1 or more taught the models to turn
+# speech down too, in short trials ---
+[[job]]
+name = "tcn_3mic_behind_8ms_speech"
+recordings = "twomic_8000"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "twomic.clarity_weight=0.0", "twomic.frame_weight=0.0", "twomic.speech_weight=1.0",
+            "twomic.pause_weight=0.05"]
+
+[[job]] # the same without telling speech and pauses apart
+name = "tcn_3mic_behind_8ms_snronly"
+recordings = "twomic_8000"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "twomic.clarity_weight=0.0", "twomic.frame_weight=0.0", "twomic.snr_weight=1.0"]
+
 # --- The network also hears its own last output ---
 [[job]]
 name = "tcn_2mic_8ms_loop"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "twomic.loop=true"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "twomic.loop=true"]
 
 [[job]]
 name = "tcn_3mic_behind_8ms_loop"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "twomic.loop=true"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "twomic.loop=true"]
 
 [[job]] # as many steps as tcn_3mic_behind_8ms_long, on twice the recordings
 name = "tcn_3mic_behind_8ms_moredata"
@@ -58,22 +75,26 @@ settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.h
 [[job]]
 name = "tcn_2mic_8ms_long"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "train.epochs=30"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "train.epochs=30"]
 
 [[job]]
 name = "tcn_2mic_8ms_wide_long"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "train.epochs=30", "tcn.channels=512"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "train.epochs=30", "tcn.channels=512"]
 
 [[job]]
 name = "tcn_3mic_behind_8ms_long"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "train.epochs=30"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "train.epochs=30"]
 
 [[job]]
 name = "tcn_3mic_behind_8ms_wide_long"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "train.epochs=30", "tcn.channels=512"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "train.epochs=30", "tcn.channels=512"]
 
 # --- Both ears in one network: 2+2 against 3+3 microphones. Here for those that
 # stereo/train_on_colab.ipynb did not get to ---
@@ -105,12 +126,14 @@ settings = ["stereo.mics=[0,1,2]", "model.type='tcn'", "model.mask_bound=1.5", "
 [[job]]
 name = "tcn_2mic_8ms_words"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "twomic.words_weight=1.0"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "twomic.words_weight=1.0"]
 
 [[job]]
 name = "tcn_2mic_8ms_words_strong"
 recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000", "twomic.words_weight=3.0"]
+settings = ["model.type='tcn'", "twomic.mics=[0,2]", "stft.n_fft=128", "stft.hop=64", "train.max_train=4000",
+            "twomic.words_weight=3.0"]
 
 # --- Does the stereo model still improve with four times the training? ---
 [[job]]
