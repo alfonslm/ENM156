@@ -1,0 +1,29 @@
+# Settings of the two-microphone denoiser, on top of config.toml's ([stft],
+# [model], [tcn] and [train] are used as they are). Change any of them for a
+# run with --set, e.g. --set scene.spacing=0.02 --set train.epochs=5
+
+[twomic]
+mics = 2 # microphones the model listens to; 1 = only the first, the project's normal input, to compare with
+bands = 0 # merge the level inputs into about this many bands, narrow at low frequencies; 0 = every STFT bin
+direction_bands = 8 # with bands above 0: bands the microphones' time difference is merged into
+scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
+output_dir = "runs/twomic" # used instead of train.output_dir
+
+[scene]
+# The simulated recordings twomic/make_scenes.py writes: a talker and noise in
+# a room, picked up by two microphones. Pairs are ranges, drawn anew per scene
+seconds = 4.0
+spacing = 0.0107 # m between the microphones; must be the spacing of the real pair. 0.0107 is half a sample
+                 # of travel time at 16 kHz; above 0.0214 the direction gets ambiguous near 8 kHz
+talker_angle = 20 # degrees the talker may be off the line through the microphones (microphone 0 is the near one)
+talker_distance = [0.3, 1.5] # m
+room_min = [3.0, 3.0, 2.3] # m: smallest and largest length, width, height
+room_max = [8.0, 6.0, 3.2]
+rt60 = [0.15, 0.6] # s until the echoes have died out (by 60 dB); [0, 0] = no echoes
+point_noises = [0, 3] # noise sources at a place in the room, each with its own echoes
+directions = 24 # directions the all-round background noise comes from
+snr = [-5, 15] # dB at microphone 0, speech with its echoes against all noise
+speech_level = -24.0 # dBFS of the speech frames at microphone 0, VoiceBank's typical level
+self_noise_db = -69.0 # dBFS of each microphone's own hiss
+mic_gain_db = 1.0 # spread (standard deviation) of the second microphone's level error
+mic_phase_deg = 3.0 # and of its phase error
