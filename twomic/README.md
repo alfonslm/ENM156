@@ -55,6 +55,10 @@ From the repository's root, with the setup of the root `README.md`:
 for t in twomic/tests/test_*.py; do .venv/bin/python "$t" || break; done
 ```
 
+**Without a GPU of your own:** open
+[`train_on_colab.ipynb` in Colab](https://colab.research.google.com/github/alfonslm/ENM156-fork/blob/main/twomic/train_on_colab.ipynb)
+and choose Runtime > Run all. Its first cell lists the models to train.
+
 **Training** works on pieces of audio, like `src/train_pesq.py`. Its loss is
 how much of the speech is understood (ESTOI, `twomic.clarity_weight`) plus a
 smaller share of the frames' distance to the target (`twomic.frame_weight`).
@@ -111,6 +115,7 @@ microphones:
 | `inputs.py` | what the model sees |
 | `model.py` | the project's MLP and TCN with a wider first layer, checkpoints |
 | `train.py`, `evaluate.py`, `denoise.py` | the commands above |
+| `train_on_colab.ipynb` | makes scenes and trains on a free Google Colab GPU; models go to Google Drive |
 | `models/` | trained models (see "Results") |
 
 ## Limits
