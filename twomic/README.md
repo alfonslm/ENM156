@@ -62,6 +62,8 @@ and choose Runtime > Run all. Its first cell lists the models to train.
 **Training** works on pieces of audio, like `src/train_pesq.py`. Its loss is
 how much of the speech is understood (ESTOI, `twomic.clarity_weight`) plus a
 smaller share of the frames' distance to the target (`twomic.frame_weight`).
+`--set twomic.snr_weight=1` adds the SNR against the target, which those two
+hardly see.
 The target (`twomic.target`) is the talker's voice made easier to follow, by a
 gentle compressor per frequency band and a de-esser (`[target]`), or the voice
 as recorded (`"clean"`).

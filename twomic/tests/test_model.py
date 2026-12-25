@@ -22,7 +22,7 @@ from twomic.inputs import enhance, features, n_inputs  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
-from twomic.train import Loss, batch_of, swap_in_clean, with_target  # noqa: E402
+from twomic.train import Loss, batch_of, soft_snr, swap_in_clean, with_target  # noqa: E402
 
 SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
@@ -117,11 +117,11 @@ def batches_are_pieces_of_scenes():
 
 
 def loss_prefers_the_target():
-    """Both terms fall when the output is the target, and reach the weights."""
+    """Every term falls when the output is the target, and reaches the weights."""
     ok = True
     speech = torch.from_numpy(voice()).float()
     noisy = torch.stack([speech, speech]) + 0.1 * audio(len(speech), 3)
-    for case in (CASES[1], CASES[3]):
+    for case in (CASES[1], CASES[3], CASES[1] + ["twomic.snr_weight=1.0"]):
         cfg = settings(case)
         model, criterion = make_model(cfg), Loss(cfg, "cpu")
         near, terms = criterion(model, noisy[None], enhance(model, noisy, cfg).detach()[None])
@@ -129,6 +129,8 @@ def loss_prefers_the_target():
         far.backward()
         ok &= (near < 0.05 * far and terms["estoi"] > 0.99
                and all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters()))
+    noise = speech.roll(1000) * 10 ** (-10 / 20)  # as loud as the speech, minus 10 dB
+    ok &= abs(soft_snr(speech + noise, speech, 60.0) - 10) < 0.01 and abs(soft_snr(speech, speech, 30.0) - 30) < 0.01
     return bool(ok)
 
 

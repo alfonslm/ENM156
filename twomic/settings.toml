@@ -14,6 +14,10 @@ clarity_scale = 0.1 # its typical size: the term is divided by this
 frame_weight = 0.25 # loss weight of the frames' distance to the target, which ESTOI needs to settle the level and
                     # the highest frequencies; 0 = off. 1 with clarity_weight = 0: trained on similarity only
 frame_scale = 0.003 # its typical size
+snr_weight = 0.0 # loss weight of the output's SNR against the target, in the waveform; 0 = off. The two terms above
+                 # hardly see the phase, so with this off a model can sound clear and still have a low SNR
+snr_scale = 5.0 # its typical size, dB below snr_goal
+snr_goal = 30.0 # dB from where on a better SNR hardly counts
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
 

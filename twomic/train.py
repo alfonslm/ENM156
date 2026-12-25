@@ -2,8 +2,8 @@
 Trains a denoiser on scenes recorded by a few microphones (made by
 twomic/make_scenes.py). Like src/train_pesq.py each batch is a piece of
 pesq.crop_seconds of pesq.batch_size scenes, and [train] sets the rest; the
-loss is twomic's own: how much of the speech is understood (ESTOI), and the
-frames' distance to twomic.target. twomic.mics = [0] trains on the first
+loss is twomic's own: how much of the speech is understood (ESTOI), the
+frames' distance to twomic.target and, if asked for, the SNR against it. twomic.mics = [0] trains on the first
 microphone only, to compare with.
 
   .venv/bin/python -m twomic.train --set twomic.scenes_dir=/path/to/scenes
@@ -90,13 +90,20 @@ def swap_in_clean(noisy, clean, share):
     return torch.where(swap[:, None, None], clean[:, None], noisy)
 
 
+def soft_snr(est, target, goal):
+    """dB of the target over what differs from it, per clip; never above goal,
+    so clips that are nearly right don't outweigh the others."""
+    power = target.pow(2).sum(-1) + 1e-8
+    return 10 * torch.log10(power / ((est - target).pow(2).sum(-1) + 10 ** (-goal / 10) * power))
+
+
 class Loss:
     """twomic's loss on a batch, and its terms for the log."""
 
     def __init__(self, cfg, device):
         self.cfg, self.own, self.estoi = cfg, cfg["twomic"], None
-        if not (self.own["clarity_weight"] or self.own["frame_weight"]):
-            raise SystemExit("twomic.clarity_weight and twomic.frame_weight are both 0: nothing to train on")
+        if not (self.own["clarity_weight"] or self.own["frame_weight"] or self.own["snr_weight"]):
+            raise SystemExit("twomic.clarity_weight, frame_weight and snr_weight are all 0: nothing to train on")
         if self.own["clarity_weight"]:
             from torch_stoi import NegSTOILoss
             self.estoi = NegSTOILoss(sample_rate=cfg["data"]["sample_rate"], extended=True).to(device)
@@ -109,6 +116,9 @@ class Loss:
         if self.estoi is not None:
             terms["estoi"] = -self.estoi(est, target).mean()
             total = total + own["clarity_weight"] * (1 - terms["estoi"]) / own["clarity_scale"]
+        if own["snr_weight"]:
+            terms["snr"] = soft_snr(est, target, own["snr_goal"]).mean()
+            total = total + own["snr_weight"] * (own["snr_goal"] - terms["snr"]) / own["snr_scale"]
         return total, terms
 
 
