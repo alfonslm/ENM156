@@ -48,12 +48,15 @@ def responses(cosines, distance, radius, sr, late=0.0):
 
 
 def microphones(scene):
-    """(4, 3): directions of left front, left rear, right front and right rear
-    from the middle of the head, for a nose along x, left along y and up along z."""
-    half = np.arcsin(scene["spacing"] / 2 / scene["head_radius"])
-    ear = np.deg2rad(scene["ear_angle"])
-    angles = np.array([ear - half, ear + half, -(ear - half), -(ear + half)])
-    return np.stack([np.cos(angles), np.sin(angles), np.zeros(4)], axis=1)
+    """(2 M, 3): directions of the left ear's M microphones, front to rear, and
+    then the right ear's from the middle of the head, for a nose along x, left along y and up along z."""
+    places = np.array(scene["places"])
+    if len(places) < 2 or places[0] != 0 or (np.diff(places) <= 0).any():
+        raise SystemExit(f"scene.places must start with 0 and go up, with at least two, got {scene['places']}")
+    behind = 2 * np.arcsin(places / 2 / scene["head_radius"])  # angles along the head
+    ear = np.deg2rad(scene["ear_angle"]) - behind[1] / 2 + behind
+    angles = np.concatenate([ear, -ear])
+    return np.stack([np.cos(angles), np.sin(angles), np.zeros(len(angles))], axis=1)
 
 
 @lru_cache(maxsize=4)
@@ -68,5 +71,5 @@ def _all_round(mics, radius, sr, directions=2000):
 
 
 def all_round(mics, radius, sr):
-    """(N // 2 + 1, 4, 4): cross-spectra of the microphones in sound that comes equally from every direction."""
+    """(N // 2 + 1, M, M): cross-spectra of the microphones in sound that comes equally from every direction."""
     return _all_round(tuple(map(tuple, mics)), radius, sr)

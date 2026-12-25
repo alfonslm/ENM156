@@ -1,5 +1,5 @@
 """
-Simulated recordings of a head in a room with two microphones at each ear: a
+Simulated recordings of a head in a room with a few microphones at each ear: a
 talker roughly in front, noise sources around the room, background noise from
 every direction, and the room's echoes. The room is twomic/scene.py's; every
 arriving sound, echoes included, goes around the head as stereo/head.py says.
@@ -12,7 +12,6 @@ from twomic.scene import EARLY, images, imperfect, on_sphere, place, reflection,
 
 from .head import C, FAR, LEAD, N, all_round, microphones, responses
 
-FRONT = (0, 2)  # the microphones whose sound is cleaned: left front, right front
 NOISE_AWAY = 0.5  # m a noise source is at least from the middle of the head
 ALMOST_CLEAN = 60.0  # dB, the SNR of the scenes of scene.clean_share
 
@@ -103,13 +102,18 @@ def played(wav, response):
     return fftconvolve(wav[None], response, axes=1)[:, :len(wav)]
 
 
+def fronts(wavs):
+    """The microphones whose sound is cleaned: the first of the left ear's half and of the right ear's."""
+    return wavs[::len(wavs) // 2]
+
+
 def ears_rms(wavs):
-    return rms(wavs[list(FRONT)])
+    return rms(fronts(wavs))
 
 
 def make_scene(speech, pool, cfg, rng):
     """One scene around a mono speech clip. Returns the microphones' signals
-    (samples, 4), the clean talker with the room's echoes at the two front
+    (samples, all of the left ear and then of the right), the clean talker with the room's echoes at the two front
     microphones (samples, 2), and what was drawn."""
     s, sr, length = cfg["scene"], cfg["data"]["sample_rate"], len(speech)
     radius = s["head_radius"]
@@ -117,7 +121,7 @@ def make_scene(speech, pool, cfg, rng):
     rt60 = rng.uniform(*s["rt60"])
     centre, mics, talker, angle = head_and_talker(room, s, rng)
     voice = played(speech, room_response(room, talker, centre, mics, radius, rt60, sr, rng))
-    power = np.mean([active_power(voice[m], sr) for m in FRONT])
+    power = np.mean([active_power(front, sr) for front in fronts(voice)])
     voice *= 10 ** (s["speech_level"] / 20) / np.sqrt(power)
 
     kind = pool.pick(length, rng)
@@ -140,7 +144,7 @@ def make_scene(speech, pool, cfg, rng):
         phase = rng.normal(0, s["mic_phase_deg"])
         voice[m], noise[m] = (imperfect(part[m], gains_db[-1], phase) for part in (voice, noise))
     heard = voice + noise + rng.normal(0, 10 ** (s["self_noise_db"] / 20), voice.shape)
-    clean = voice[list(FRONT)]
+    clean = fronts(voice)
     down = min(1.0, 0.99 / max(abs(heard).max(), abs(clean).max()))
     info = {"snr": snr, "rt60": rt60, "distance": float(np.linalg.norm(talker - centre)), "talker_angle": angle,
             "noise": ",".join(kinds), "mic_gain_db": ",".join(f"{g:.3f}" for g in gains_db), "gain": down}

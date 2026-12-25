@@ -30,7 +30,7 @@ from evaluate import scorer
 from twomic.evaluate import perceived, si_sdr, snr
 from twomic.train import as_float
 
-from .model import describe, enhance, load_checkpoint
+from .model import describe, enhance, heard, load_checkpoint
 from .settings import load_settings
 from .space import differences
 from .target import processed
@@ -78,12 +78,12 @@ def main(argv=None):
               for scene in load_scenes(cfg, args.split, args.num_scenes)]
     goals = [torch.from_numpy(processed(clean.numpy()[None], cfg)[0]) for _, clean in scenes]
     with scorer() as pool:
-        rows = {"noisy": score_all([heard[::2] for heard, _ in scenes], scenes, goals, cfg, pool)}
+        rows = {"noisy": score_all([every[::len(every) // 2] for every, _ in scenes], scenes, goals, cfg, pool)}
         for path, (model, own) in loaded.items():
             model.eval()
             print(f"{path}: {describe(own)}")
             with torch.no_grad():
-                outputs = [enhance(model, heard.to(device), own).cpu() for heard, _ in scenes]
+                outputs = [enhance(model, heard(every, own).to(device), own).cpu() for every, _ in scenes]
             rows[path] = score_all(outputs, scenes, goals, cfg, pool)
     if args.json:
         with open(args.json, "w") as f:

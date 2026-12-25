@@ -15,7 +15,7 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.features import analysis  # noqa: E402
-from stereo.model import enhance, features, load_checkpoint, make_model, n_inputs, save_checkpoint  # noqa: E402
+from stereo.model import enhance, features, heard, load_checkpoint, make_model, n_inputs, save_checkpoint  # noqa: E402
 from stereo.settings import load_settings  # noqa: E402
 from stereo.space import space_errors  # noqa: E402
 from stereo.target import processed  # noqa: E402
@@ -26,6 +26,7 @@ from twomic.settings import load_settings as two_mic_settings  # noqa: E402
 SMALL = ["stft.n_fft=128", "stft.hop=64", "stft.long_factor=0", "tcn.channels=8", "tcn.dilations=[1, 2, 4]",
          "model.hidden=[16]", "model.output=complex_mask", "model.mask_bound=1.5"]
 CASES = [[f"model.type={kind}", f"stereo.connected={joined}"] for kind in ("tcn", "mlp") for joined in ("true", "false")]
+THREE = [[*case, "stereo.mics=[0, 1, 2]"] for case in CASES[:2]]
 
 
 def settings(case=()):
@@ -48,6 +49,16 @@ def what_the_network_sees():
     return (torch.allclose(x_alone, torch.stack(ears)) and torch.allclose(x_both[:, :2 * n], torch.cat(ears, dim=-1))
             and torch.allclose(x_both[20:-20, 2 * n:], torch.cat([turn.cos(), turn.sin()], dim=-1)[20:-20], atol=1e-3)
             and x_alone.shape[-1] == n_inputs(alone) and x_both.shape[-1] == n_inputs(both))
+
+
+def third_microphone():
+    """It adds what twomic's third one does, at each ear; and the right channels are picked from a recording."""
+    wavs, two = audio(channels=6), two_mic_settings([*SMALL, "twomic.mics=[0, 1, 2]"])
+    ears = torch.stack([two_mic_features(wavs[at], two)[1] for at in (slice(0, 3), slice(3, 6))])
+    alone, both = settings(THREE[1]), settings(THREE[0])
+    picked = heard(torch.arange(6), settings(CASES[0])), heard(torch.arange(6), settings(["stereo.mics=[0, 2]"]))
+    return (torch.allclose(features(wavs, alone)[2], ears) and features(wavs, both)[2].shape[-1] == n_inputs(both)
+            and [p.tolist() for p in picked] == [[0, 1, 3, 4], [0, 2, 3, 5]])
 
 
 def starts_by_passing_sound():
@@ -154,14 +165,15 @@ def batches_are_pieces_of_scenes():
 def checkpoints_come_back():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
-        for case in CASES:
-            cfg = settings([*case, "scene.spacing=0.02"])
+        for case in CASES + THREE:
+            cfg = settings([*case, "scene.places=[0, 0.01, 0.02]"])
+            wavs = audio(channels=2 * len(cfg["stereo"]["mics"]))
             model = make_model(cfg).eval()
             save_checkpoint(model, cfg, Path(tmp) / "m.pt")
             loaded, stored = load_checkpoint(Path(tmp) / "m.pt", load_settings(), "cpu")
             with torch.no_grad():
-                ok &= torch.equal(enhance(model, audio(), cfg), enhance(loaded.eval(), audio(), stored))
-            ok &= stored["scene"]["spacing"] == 0.02
+                ok &= torch.equal(enhance(model, wavs, cfg), enhance(loaded.eval(), wavs, stored))
+            ok &= stored["scene"]["places"] == [0, 0.01, 0.02]
     return ok
 
 
@@ -175,6 +187,7 @@ def refused(case, word):
 
 CHECKS = {
     "input: each ear as the two-microphone model's": what_the_network_sees,
+    "input: a third microphone per ear": third_microphone,
     "untrained model passes each ear's own sound": starts_by_passing_sound,
     "ears hear each other only when connected": ears_connected_or_not,
     "output doesn't depend on later sound": later_sound_changes_nothing,
@@ -184,6 +197,7 @@ CHECKS = {
     "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
     "checkpoint: same output, settings kept": checkpoints_come_back,
     "refused: spiking network": lambda: refused(["model.type=snn"], "snn"),
+    "refused: front microphone left out": lambda: refused(["stereo.mics=[1, 2]"], "stereo.mics"),
     "refused: other outputs": lambda: refused(["model.output=mask"], "complex_mask"),
 }
 

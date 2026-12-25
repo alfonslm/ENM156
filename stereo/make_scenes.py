@@ -1,8 +1,8 @@
 """
-Writes simulated four-microphone recordings (stereo/scene.py, settings in
+Writes simulated recordings of microphones at both ears (stereo/scene.py, settings in
 [scene]) as parquet files like VoiceBank's: "noisy" is a WAV with the
-microphones left front, left rear, right front, right rear, and "clean" the
-talker at the left and right front ones. Speech and noise come from folders of
+left ear's microphones, front to rear, and then the right ear's, and "clean"
+the talker at the front one of each. Speech and noise come from folders of
 16 kHz WAV files (speaker = the file name up to the first "_"), or from
 VoiceBank-DEMAND without --speech and --noise, as in twomic/make_scenes.py.
 

@@ -74,15 +74,15 @@ def small_head_is_open_air():
 def places():
     s = load_settings()["scene"]
     m = microphones(s) * s["head_radius"]
-    apart = np.linalg.norm(m[0] - m[1]), np.linalg.norm(m[2] - m[3])
+    apart = [np.linalg.norm(m[ear + n] - m[ear]) for ear in (0, 3) for n in range(3)]
     turned, talker_ok = [], True
     for seed in range(20):
         centre, mics, talker, angle = head_and_talker(np.array([6.0, 5.0, 2.6]), s, np.random.default_rng(seed))
         turned.append(np.allclose(mics @ mics.T, microphones(s) @ microphones(s).T))
         # a talker to the left is nearer to the left ear
         towards = mics @ (talker - centre)
-        talker_ok &= (towards[0] > towards[2]) == (angle > 0) and 0.5 <= np.linalg.norm(talker - centre) <= 1.5
-    return np.allclose(apart, s["spacing"]) and all(turned) and talker_ok and m[0, 1] > 0 and m[0, 0] > m[1, 0]
+        talker_ok &= (towards[0] > towards[3]) == (angle > 0) and 0.5 <= np.linalg.norm(talker - centre) <= 1.5
+    return np.allclose(apart, s["places"] * 2) and np.isclose(np.degrees(np.arctan2(*(m[0] + m[1])[1::-1])), s["ear_angle"]) and all(turned) and talker_ok and m[0, 1] > 0 and m[0, 0] > m[1, 0]
 
 
 def around_the_head():
@@ -103,7 +103,7 @@ def around_the_head():
 
 
 def scene_parts():
-    """Four microphones; clean is the talker at the two front ones; the rest there is noise at the asked SNR."""
+    """Three microphones per ear; clean is the talker at the two front ones; the rest there is noise at the asked SNR."""
     cfg = load_settings(["scene.self_noise_db=-120", "scene.snr=[3, 3]", "scene.clean_share=0.0"])
     rng, t = np.random.default_rng(5), np.arange(4 * SR) / SR
     speech = np.sin(2 * np.pi * 200 * t) * (np.sin(2 * np.pi * 1.5 * t) > 0)
@@ -112,12 +112,12 @@ def scene_parts():
     for seed in range(4):
         noisy, clean, info = make_scene(speech, pool, cfg, np.random.default_rng(seed))
         again, _, _ = make_scene(speech, pool, cfg, np.random.default_rng(seed))
-        noise = noisy[:, [0, 2]] - clean
+        noise = noisy[:, [0, 3]] - clean
         # the right microphone's own gain error is in both parts
-        gain = 10 ** (np.array(info["mic_gain_db"].split(","), float)[[0, 2]] / 20)
+        gain = 10 ** (np.array(info["mic_gain_db"].split(","), float)[[0, 3]] / 20)
         voice, rest = clean / gain, noise / gain
         snr = 10 * np.log10(np.mean([active_power(v, SR) for v in voice.T]) / (rest ** 2).mean())
-        ok &= (noisy.shape == (4 * SR, 4) and clean.shape == (4 * SR, 2) and np.array_equal(noisy, again)
+        ok &= (noisy.shape == (4 * SR, 6) and clean.shape == (4 * SR, 2) and np.array_equal(noisy, again)
                and abs(snr - 3) < 0.1 and info["snr"] == 3 and abs(noisy).max() <= 1)
     quiet = make_scene(speech, pool, load_settings(["scene.clean_share=1.0"]), rng)[2]
     return ok and quiet["snr"] == 60

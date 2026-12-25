@@ -2,8 +2,9 @@
 # and pesq.batch_size and pesq.crop_seconds). Change any of them for a run with --set, e.g. --set stereo.connected=false
 
 [stereo]
-connected = true # true: one network hears all four microphones and gives both ears. false: the same network runs once
-                 # per ear and hears only that ear's two microphones, to compare with
+mics = [0, 1] # microphones of each ear the model listens to, by their place in scene.places; the first must be 0
+connected = true # true: one network hears both ears' microphones and gives both ears. false: the same network runs
+                 # once per ear and hears only that ear's own, to compare with
 target = "processed" # what the model is trained towards: "clean", the talker as recorded at each ear, or "processed",
                      # that voice made easier to follow (see [target])
 clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off
@@ -18,12 +19,12 @@ scenes_dir = "data/stereo" # train-, val- and test-*.parquet, written by stereo/
 output_dir = "runs/stereo" # used instead of train.output_dir
 
 [scene]
-# The simulated recordings stereo/make_scenes.py writes: a talker and noise in a room, heard by a head with two
-# microphones at each ear. Pairs are ranges, drawn anew per scene
+# The simulated recordings stereo/make_scenes.py writes: a talker and noise in a room, heard by a head with the
+# same microphones at each ear. Pairs are ranges, drawn anew per scene
 seconds = 4.0
 head_radius = 0.0875 # m, an average adult's
-ear_angle = 100.0 # degrees from the nose to the middle of an ear's two microphones: ears sit a little behind the middle
-spacing = 0.0107 # m between the front and the rear microphone of an ear, as twomic's default
+ear_angle = 100.0 # degrees from the nose to the middle of an ear's first two microphones: ears sit a little behind the middle
+places = [0.0, 0.0107, 0.0214] # m each microphone of an ear is behind its first, along the head, as in twomic
 talker_angle = 45.0 # degrees the talker may be to the left or right of the nose
 talker_height = 15.0 # degrees the talker may be above or below the ears
 talker_distance = [0.5, 1.5] # m from the middle of the head

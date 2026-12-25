@@ -62,7 +62,7 @@ def scenes(tmp, rng):
             for split in ("train", "val", "test")}
     again = [r for f in (tmp / "again").glob("train-*.parquet") for r in pq.read_table(f).to_pylist()]
     noisy, clean = (sf.read(io.BytesIO(rows["train"][0][k]["bytes"]))[0] for k in ("noisy", "clean"))
-    return ([len(r) for r in rows.values()] == [8, 3, 3] and noisy.shape == (SR, 4) and clean.shape == (SR, 2)
+    return ([len(r) for r in rows.values()] == [8, 3, 3] and noisy.shape == (SR, 6) and clean.shape == (SR, 2)
             and again == rows["train"] and {r["speaker"] for r in rows["val"]} == {"c"}
             and "c" not in {r["speaker"] for r in rows["train"]})
 
@@ -70,9 +70,9 @@ def scenes(tmp, rng):
 def training(tmp, rng):
     """Both kinds learn, and leave a model that loads with its settings."""
     ok = True
-    for name, connected in (("both", "true"), ("alone", "false")):
+    for name, connected, mics in (("both", "true", [0, 1]), ("alone", "false", [0, 1, 2])):
         cfg = load_settings([f"stereo.scenes_dir={tmp / 'scenes'}", f"stereo.output_dir={tmp / name}", "model.type=mlp",
-                             f"stereo.connected={connected}", "stft.n_fft=128", "stft.hop=64", "stft.long_factor=0",
+                             f"stereo.connected={connected}", f"stereo.mics={mics}", "stft.n_fft=128", "stft.hop=64", "stft.long_factor=0",
                              "model.output=complex_mask", "model.hidden=[32]", "train.epochs=12", "pesq.batch_size=2",
                              "pesq.crop_seconds=0.9", "train.lr=0.005", "train.warmup_steps=0", "data.device=cpu"])
         out, err = sys.stdout, sys.stderr
@@ -84,7 +84,7 @@ def training(tmp, rng):
         model, stored = load_checkpoint(tmp / name / "model.pt", load_settings(), CPU)
         torch.manual_seed(0)
         before, after = (validate(m, val, criterion, CPU)["loss"] for m in (make_model(cfg), model))
-        ok &= after < 0.9 * before and stored["stereo"]["connected"] == (connected == "true")
+        ok &= after < 0.9 * before and (stored["stereo"]["connected"], stored["stereo"]["mics"]) == (connected == "true", mics)
         ok &= "val_loss" in (tmp / name / "log.txt").read_text()
     return ok
 

@@ -1,7 +1,7 @@
 """
-Denoises a WAV file recorded with two microphones at each ear, written as a
-16 kHz stereo file. Its channels must be left front, left rear, right front
-and right rear.
+Denoises a WAV file recorded with microphones at both ears, written as a
+16 kHz stereo file. Its channels must be the microphones the model listens to:
+the left ear's, front to rear, and then the right ear's.
 
   .venv/bin/python -m stereo.denoise recording.wav denoised.wav --model stereo/models/MODEL.pt
 """
@@ -31,8 +31,9 @@ def main(argv=None):
     print(describe(cfg))
     wav, file_sr = sf.read(args.input, dtype="float32", always_2d=True)
     sr = cfg["data"]["sample_rate"]
-    if wav.shape[1] != 4:
-        raise SystemExit(f"{args.input} has {wav.shape[1]} channel(s); the model needs 4, two microphones per ear")
+    needed = 2 * len(cfg["stereo"]["mics"])
+    if wav.shape[1] != needed:
+        raise SystemExit(f"{args.input} has {wav.shape[1]} channel(s); the model needs {needed}, {needed // 2} per ear")
     if file_sr != sr:
         common = gcd(sr, file_sr)
         wav = resample_poly(wav, sr // common, file_sr // common, axis=0).astype("float32")

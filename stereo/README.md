@@ -11,7 +11,8 @@ changing them.
 ## Results
 
 Not measured yet: no model has been trained in full. See "Comparison" for what
-will be.
+will be. The goal is the speech clarity (ESTOI) that untouched sound has at 20 dB
+SNR: 0.92 on 200 test scenes like those below, against 0.38 at their own -3 dB.
 
 ## How it works
 
@@ -31,11 +32,20 @@ the other ear's sound arrive late, which isn't simulated.
 
 ## Comparison
 
-`stereo.connected=false` trains the alternative: the same network hears only one
-ear's two microphones and runs once per ear. A head is the same on both sides,
-so one set of weights serves both. The difference between the two is what
-connecting the ears is worth. The separate one computes about twice as much
-(the network runs twice), and is trained on the same scenes and loss.
+`stereo.connected=false` trains the alternative: the network hears only one
+ear's microphones and runs once per ear. A head is the same on both sides,
+so one set of weights serves both.
+
+| at 8 ms | settings | weights | computing |
+|---|---|---|---|
+| separate | `stereo.connected=false` | 1.71 M | runs twice |
+| separate, three microphones per ear | and `stereo.mics=[0,1,2]` | 1.76 M | runs twice |
+| connected | (default) | 1.88 M | runs once |
+| connected, twice the size | `tcn.channels=354` | 3.43 M | runs once |
+
+The last one computes as much as the separate ones do for both ears together.
+The connected one of normal size shows whether a gain comes from hearing the
+other ear or only from a larger network.
 
 ## Running
 
@@ -52,7 +62,7 @@ From the repository's root, with the setup of the root `README.md`:
     --set stft.n_fft=128 --set stft.hop=64 --set stft.long_factor=0
 .venv/bin/python -m stereo.evaluate --model runs/stereo/model.pt
 
-# denoise a WAV file: left front, left rear, right front, right rear -> stereo, 16 kHz
+# denoise a WAV file: the left ear's microphones, front to rear, then the right ear's -> stereo, 16 kHz
 .venv/bin/python -m stereo.denoise recording.wav denoised.wav --model runs/stereo/model.pt
 
 # tests (no dataset)
@@ -60,7 +70,7 @@ for t in stereo/tests/test_*.py; do .venv/bin/python "$t" || break; done
 ```
 
 `train_on_colab.ipynb` does all of it on a free Google Colab GPU: scenes, the four
-models of the comparison (connected and separate, 8 and 6 ms) and their scores.
+models of the comparison at 8 and 6 ms, and their scores.
 
 `model.mask_bound` is 1.5 because `config.toml`'s 1.0 never turns a frequency up,
 which keeps even a perfect model at about 16 dB SNR at these delays
@@ -73,7 +83,8 @@ which keeps even a perfect model at about 16 dB SNR at these delays
 - **Head:** a hard sphere of 8.75 cm radius, for which the exact answer is known
   (Duda & Martens 1998). The far ear hears sounds later, by up to about 0.7–0.8 ms, and
   with less of the high tones. Every echo and all noise goes around the head too.
-- **Microphones:** on the sphere, an ear's two centred 100 degrees from the nose.
+- **Microphones:** on the sphere, an ear's first two centred 100 degrees from the nose.
+  The recordings have a third one 21.4 mm behind the first (`scene.places`); a model listens to those of `stereo.mics`.
   They differ by about 1 dB and 3 degrees and have their own hiss.
 - **Talker:** 0.5–1.5 m away, up to 45 degrees to either side.
 - **Level of the noise:** the SNR is that of both front microphones' mean power, so with a talker

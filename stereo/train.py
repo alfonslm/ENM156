@@ -22,7 +22,7 @@ from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make
 from denoiser.pipeline import loss_fn, target_frames
 from twomic.train import as_float, to_int16
 
-from .model import CheckpointSaver, analysis, describe, load_checkpoint, make_model, run_model
+from .model import CheckpointSaver, analysis, describe, heard, load_checkpoint, make_model, run_model
 from .settings import load_settings
 from .space import space_errors
 from .target import processed
@@ -32,26 +32,26 @@ AT_ONCE = 32  # scenes made into targets together
 
 
 def load_scenes(cfg, split, max_scenes):
-    """Yields (microphones (4, samples), clean (2, samples)) as int16."""
+    """Yields (every microphone (2 x an ear's, samples), clean (2, samples)) as int16."""
     folder = resolve_path(cfg["stereo"]["scenes_dir"])
     files = sorted(folder.glob(f"{split}-*.parquet"))
     if not files:
         raise SystemExit(f"No {split}-*.parquet files in {folder}: make some with stereo/make_scenes.py "
                          "and set stereo.scenes_dir")
     for noisy, clean in load_pairs(files, max_scenes, cfg["data"]["sample_rate"], dtype="int16"):
-        if noisy.ndim != 2 or noisy.shape[1] != 4 or clean.ndim != 2:
-            raise SystemExit(f"{folder} doesn't hold four-microphone recordings; make some with stereo/make_scenes.py")
+        if noisy.ndim != 2 or noisy.shape[1] % 2 or clean.ndim != 2:
+            raise SystemExit(f"{folder} doesn't hold recordings of both ears; make some with stereo/make_scenes.py")
         yield noisy.T, clean.T
 
 
 def with_target(scenes, cfg):
-    """load_scenes() -> [(microphones (4, samples), stereo.target (2, samples))] as int16. Reads
-    a few scenes at a time, so the clean sound isn't kept."""
+    """load_scenes() -> [(the microphones of stereo.mics, stereo.target (2, samples))] as int16. Reads
+    a few scenes at a time, so what isn't used isn't kept."""
     kind = cfg["stereo"]["target"]
     if kind not in TARGETS:
         raise SystemExit(f"stereo.target must be one of {TARGETS}, got {kind!r}")
     if kind == "clean":
-        return [(n.copy(), c.copy()) for n, c in scenes]
+        return [(heard(n, cfg), c.copy()) for n, c in scenes]
     out, waiting = [], []
 
     def finish():
@@ -59,11 +59,11 @@ def with_target(scenes, cfg):
         groups = [waiting] if together else [[pair] for pair in waiting]
         for group in groups:
             targets = processed(np.stack([as_float(c) for _, c in group]), cfg)
-            out.extend((n.copy(), to_int16(t)) for (n, _), t in zip(group, targets))
+            out.extend((n, to_int16(t)) for (n, _), t in zip(group, targets))
         waiting.clear()
 
-    for pair in scenes:
-        waiting.append(pair)
+    for noisy, clean in scenes:
+        waiting.append((heard(noisy, cfg), clean))
         if len(waiting) == AT_ONCE:
             finish()
     if waiting:
@@ -72,7 +72,7 @@ def with_target(scenes, cfg):
 
 
 def batch_of(scenes, crop, device):
-    """Pieces of `crop` samples from random places: (B, 4, crop) and (B, 2, crop)."""
+    """Pieces of `crop` samples from random places: (B, 2 M, crop) and (B, 2, crop)."""
     starts = [random.randrange(n.shape[1] - crop + 1) for n, _ in scenes]
     pieces = [(n[:, s:s + crop], t[:, s:s + crop]) for s, (n, t) in zip(starts, scenes)]
     return tuple(torch.from_numpy(as_float(np.stack(part))).to(device) for part in zip(*pieces))

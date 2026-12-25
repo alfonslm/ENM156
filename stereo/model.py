@@ -1,17 +1,18 @@
 """
 What the stereo model sees and gives, its networks and their checkpoints.
-Waveforms are (..., 4, samples): left front, left rear, right front, right rear.
+Waveforms are (..., 2 M, samples): the M microphones of stereo.mics at the left
+ear, front to rear, and then those at the right ear.
 
 Each ear's sound is its front microphone's with a complex mask, as in
 denoiser/pipeline.py, so an ear's own noisy sound is what it is cleaned from.
 The other microphones only help to choose the mask. The network sees
 
   both front microphones' frames, as the normal model sees its microphone,
-  each rear microphone against its front one, as twomic/inputs.py does, and
+  each other microphone against its ear's front one, as twomic/inputs.py does, and
   the phase of the right front microphone against the left front one,
 
 and gives both ears' masks at once. With stereo.connected = false it sees one
-ear's two microphones, gives that ear's mask, and runs once per ear with the
+ear's microphones, gives that ear's mask, and runs once per ear with the
 same weights.
 """
 import copy
@@ -27,8 +28,17 @@ from twomic.inputs import other_mic_frames
 EARS = ("left", "right")
 
 
+def heard(wavs, cfg):
+    """The microphones of stereo.mics out of a recording (2 x all of an ear's, samples)."""
+    mics, each = cfg["stereo"]["mics"], len(wavs) // 2
+    if max(mics) >= each:
+        raise SystemExit(f"the recording has {each} microphones per ear, numbered from 0; stereo.mics is {mics}")
+    return wavs[[ear * each + m for ear in range(2) for m in mics]]
+
+
 def n_inputs(cfg):
-    own, bins = pipeline.io_sizes(cfg)[0] + 3 * pipeline.n_freq(cfg), pipeline.n_freq(cfg)
+    bins = pipeline.n_freq(cfg)
+    own = pipeline.io_sizes(cfg)[0] + 3 * bins * (len(cfg["stereo"]["mics"]) - 1)
     return 2 * own + 2 * bins if cfg["stereo"]["connected"] else own
 
 
@@ -41,11 +51,12 @@ def analysis(wavs, stft):
 def features(wavs, cfg):
     """The front microphones' short spectra (..., 2, F, T) and frames (..., 2, T, n), and
     what the network sees: (..., T, n_inputs), or (..., 2, T, n_inputs) with an ear each."""
-    ears = wavs[..., ::2, :]
-    front, own = (part.reshape(*ears.shape[:-1], *part.shape[1:])
-                  for part in pipeline.features(ears.reshape(-1, ears.shape[-1]), cfg))
-    rear = analysis(wavs[..., 1::2, :], cfg["stft"])
-    ears = torch.cat([own, other_mic_frames(rear, front)], dim=-1)
+    each = len(cfg["stereo"]["mics"])
+    fronts = wavs[..., ::each, :]
+    front, own = (part.reshape(*fronts.shape[:-1], *part.shape[1:])
+                  for part in pipeline.features(fronts.reshape(-1, fronts.shape[-1]), cfg))
+    others = [other_mic_frames(analysis(wavs[..., m::each, :], cfg["stft"]), front) for m in range(1, each)]
+    ears = torch.cat([own, *others], dim=-1)
     if not cfg["stereo"]["connected"]:
         return front, own, ears
     left, right = front.unbind(-3)
@@ -54,7 +65,7 @@ def features(wavs, cfg):
 
 
 def run_model(model, wavs, cfg):
-    """Noisy (..., 4, samples) -> both ears denoised (..., 2, samples), and per
+    """Noisy (..., 2 M, samples) -> both ears denoised (..., 2, samples), and per
     ear the masks and the frames they are for, (..., 2, T, n), for the frame loss."""
     front, own, x = features(wavs, cfg)
     pred = model(x)
@@ -69,7 +80,9 @@ def enhance(model, wavs, cfg):
 
 def make_model(cfg):
     """The project's MLP or TCN with other first and last layers."""
-    kind = cfg["model"]["type"]
+    kind, mics = cfg["model"]["type"], cfg["stereo"]["mics"]
+    if not mics or mics[0] != 0 or len(set(mics)) < len(mics) or min(mics) < 0:
+        raise SystemExit(f"stereo.mics must be different microphones, the first of them 0, got {mics!r}")
     if kind not in ("mlp", "tcn"):
         raise SystemExit(f"stereo supports model.type mlp and tcn, not {kind!r}")
     if not pipeline.is_complex(cfg) or cfg["model"]["filterbank"]:
@@ -91,12 +104,13 @@ def make_model(cfg):
 
 def describe(cfg):
     how = "both ears connected" if cfg["stereo"]["connected"] else "each ear on its own"
-    return f"four microphones, {how}, {n_inputs(cfg)} inputs: {mono.describe_model(cfg)}"
+    at = ", ".join(f"{cfg['scene']['places'][m] * 1000:g}" for m in cfg["stereo"]["mics"])
+    return f"microphones at {at} mm per ear, {how}, {n_inputs(cfg)} inputs: {mono.describe_model(cfg)}"
 
 
 def save_checkpoint(model, cfg, path, **info):
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene", "target")} | {
-        "stereo": {k: cfg["stereo"][k] for k in ("connected", "target")},
+        "stereo": {k: cfg["stereo"][k] for k in ("mics", "connected", "target")},
         "data": {"sample_rate": cfg["data"]["sample_rate"]}}
     mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 
