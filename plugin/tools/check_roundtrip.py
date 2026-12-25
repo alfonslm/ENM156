@@ -16,7 +16,7 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
 
 import modelfile  # noqa: E402
@@ -90,6 +90,22 @@ def main():
         ok = out.returncode != 0 and "filterbank" in out.stderr and not (tmp / "fb" / "model.bin").exists()
         print(f"{'ok  ' if ok else 'FAIL'} filterbank checkpoint refused: {out.stderr.strip()}")
         failed |= not ok
+
+        # options of the spiking network the plugin doesn't have: refused, never left out without a word
+        for option, values in (("snn.skip", {"skip": True, "hidden": [16, 16]}), ("snn.norm", {"norm": True}),
+                               ("snn.spiking", {"spiking": False}), ("pruned", {})):
+            cfg = copy.deepcopy(BASE)
+            cfg["model"].update({"type": "snn", "output": "mask"})
+            cfg["snn"].update({**SMALL["snn"], **values})
+            model = make_model(cfg)
+            if option == "pruned":
+                model.input_mask[:, 3] = 0
+            save_checkpoint(model, cfg, tmp / "snn.pt")
+            out = cli(tmp / "snn.pt", tmp / option)
+            ok = out.returncode != 0 and option in out.stderr and "Traceback" not in out.stderr and not (
+                tmp / option / "model.bin").exists()
+            print(f"{'ok  ' if ok else 'FAIL'} {option} refused: {out.stderr.strip()[-200:]}")
+            failed |= not ok
     sys.exit(1 if failed else 0)
 
 

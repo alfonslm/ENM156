@@ -11,7 +11,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from denoiser.features import analysis, window  # noqa: E402
 from denoiser.pipeline import long_mag, output_spec, run_model  # noqa: E402
 from denoiser.snn.nets import SpikingModel  # noqa: E402
