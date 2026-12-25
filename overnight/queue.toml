@@ -46,6 +46,11 @@ name = "tcn_3mic_behind_8ms_loop"
 recordings = "twomic"
 settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "twomic.loop=true"]
 
+[[job]] # as many steps as tcn_3mic_behind_8ms_long, on twice the recordings
+name = "tcn_3mic_behind_8ms_moredata"
+recordings = "twomic_8000"
+settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.epochs=15"]
+
 # --- One ear: longer training, a wider network, more recordings ---
 [[job]]
 name = "tcn_2mic_8ms_long"
@@ -66,11 +71,6 @@ settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.h
 name = "tcn_3mic_behind_8ms_wide_long"
 recordings = "twomic"
 settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.epochs=30", "tcn.channels=512"]
-
-[[job]] # as many steps as tcn_3mic_behind_8ms_long, on twice the recordings
-name = "tcn_3mic_behind_8ms_moredata"
-recordings = "twomic_8000"
-settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "train.epochs=15"]
 
 # --- Both ears in one network: 2+2 against 3+3 microphones. Here for those that
 # stereo/train_on_colab.ipynb did not get to ---
