@@ -11,6 +11,10 @@ the clean talker at microphone 0 (higher is better, except for the error):
                voice changed on purpose scores low
   SNR-p        SNR against the compressed and de-essed voice, the one to judge a
                model with twomic.target = "processed" by
+  SNR-sp       SNR where there is speech: the mean over its frames, so quiet
+               speech counts as much as loud. Silence scores 0
+  pauses       dB the noise left between the words is below the speech, of the scenes
+               with such pauses
   PESQ         as in src/evaluate.py
   error        mean squared difference of the log1p magnitudes
 
@@ -34,10 +38,11 @@ from .inputs import enhance
 from .model import describe, load_checkpoint
 from .settings import load_settings
 from .target import processed
-from .train import as_float, load_scenes
+from .train import as_float, load_scenes, speech_and_pauses
 
 COLUMNS = {"estoi": ("ESTOI", 3), "estoi_p": ("ESTOI-p", 3), "stoi": ("STOI", 3), "sig": ("SIG", 2),
            "ovrl": ("OVRL", 2), "snr_p": ("SNR-p", 2), "snr": ("SNR", 2), "si_sdr": ("SI-SDR", 2),
+           "snr_speech": ("SNR-sp", 2), "pauses": ("pauses", 2),
            "pesq": ("PESQ", 3), "error": ("error", 5)}
 
 
@@ -64,7 +69,10 @@ def perceived(clean, goal, est, sr):
 def score(clean, est, cfg):
     """The quick ones."""
     a, b = (torch.log1p(analysis(w, cfg["stft"]["n_fft"], cfg["stft"]).abs()) for w in (clean, est))
-    return {"error": (a - b).pow(2).mean().item(), "snr": snr(clean, est), "si_sdr": si_sdr(clean, est)}
+    own = cfg["twomic"]
+    speech, pauses = speech_and_pauses(est[None], clean[None], round(own["speech_frame"] * cfg["data"]["sample_rate"]),
+                                       own["speech_range"], 60.0)
+    return {"snr_speech": speech.item(), "pauses": pauses.item() or float("nan"), "error": (a - b).pow(2).mean().item(), "snr": snr(clean, est), "si_sdr": si_sdr(clean, est)}
 
 
 def score_all(outputs, scenes, goals, cfg, dnsmos, pool):

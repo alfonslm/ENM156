@@ -22,7 +22,7 @@ from twomic.inputs import enhance, features, frame_by_frame, n_inputs, own_frame
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
-from twomic.train import Loss, WrongWords, batch_of, soft_snr, swap_in_clean, with_target  # noqa: E402
+from twomic.train import Loss, WrongWords, batch_of, soft_snr, speech_and_pauses, swap_in_clean, with_target  # noqa: E402
 
 SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
@@ -133,6 +133,29 @@ def loss_prefers_the_target():
     noise = speech.roll(1000) * 10 ** (-10 / 20)  # as loud as the speech, minus 10 dB
     ok &= abs(soft_snr(speech + noise, speech, 60.0) - 10) < 0.01 and abs(soft_snr(speech, speech, 30.0) - 30) < 0.01
     return bool(ok)
+
+
+def speech_and_pauses_apart():
+    """Loud speech, speech 20 dB quieter, silence, silence: each part scored for what it is, and trainable without ESTOI."""
+    n = 512
+    tone = 0.3 * torch.sin(2 * np.pi * 250 * torch.arange(n) / 16000)
+    target = torch.cat([tone, 0.1 * tone, torch.zeros(2 * n)])[None]
+    same_everywhere = target + 0.1 * tone.repeat(4)  # 20 dB below the loud part, as loud as the quiet one
+    def scores(est, goal=60.0):
+        return torch.stack(speech_and_pauses(est, target, n, 30.0, goal))
+    level = 10 * np.log10((1 + 0.01) / 2)  # of the speech as a whole, against the loud part
+    ok = torch.allclose(scores(same_everywhere), torch.tensor([10.0, 20 + float(level)]), atol=0.02)
+    ok &= torch.allclose(scores(torch.zeros_like(target)), torch.tensor([0.0, 60.0]), atol=0.02)
+    ok &= torch.allclose(scores(target, 30.0), torch.tensor([30.0, 30.0]), atol=0.02)
+    cfg = settings(CASES[1] + ["twomic.clarity_weight=0", "twomic.frame_weight=0", "twomic.speech_weight=1", "twomic.pause_weight=0.25"])
+    model, criterion = make_model(cfg), Loss(cfg, "cpu")
+    speech = torch.from_numpy(voice()).float()
+    noisy = torch.stack([speech, speech]) + 0.1 * audio(len(speech), 3)
+    loss, terms = criterion(model, noisy[None], speech[None])
+    loss.backward()
+    want = (30 - terms["speech"] + 0.25 * (30 - terms["pause"])) / 5
+    return bool(ok and torch.isclose(loss, want) and "estoi" not in terms
+                and all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters()))
 
 
 class TwoLetters(torch.nn.Module):
@@ -295,6 +318,7 @@ CHECKS = {
     "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
     "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
     "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
+    "loss: speech and pauses apart, without ESTOI": speech_and_pauses_apart,
     "loss: saying something else costs most": wrong_words_cost_most,
     "target: compressed, de-essed, same level": target_is_a_mastered_voice,
     "loop: hears its own last frame, as training's passes": the_loop_hears_its_own_last_frame,
