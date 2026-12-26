@@ -237,6 +237,28 @@ def other_sound(tmp, rng):
             and folders[0] == folders[2] != folders[1])
 
 
+def short_of_memory(tmp, rng):
+    """Recordings made beside a training are given up, workers and all, before the training runs out of memory."""
+    jobs = {"now": ("twomic", []), "next": ("stereo", [])}
+    w = worker(tmp, "memory", jobs, work="memory-work")
+    w.jobs[1][2]["arguments"][1] = "100000"
+    free = {"bytes": 9e9}
+    with unittest.mock.patch("overnight.worker.free_memory", lambda: free["bytes"]):
+        def run():
+            w.make_ahead(1)
+            while not any("stereo.make_scenes" in p.args for p in w.processes):
+                time.sleep(0.05)
+            time.sleep(4)  # its workers are at it
+            free["bytes"] = 1e9
+            w.ahead.join(20)
+        said = quietly(run)
+        first = w.ahead
+        free["bytes"] = 9e9
+        w.make_ahead(1)
+    group = subprocess.run(["pgrep", "-g", str(w.processes[0].pid), "-r", "R,S,D"], capture_output=True, text=True).stdout
+    return not first.is_alive() and w.ahead is first and "Too little memory" in said and not group.strip()
+
+
 def words_counted(tmp, rng):
     """After the trainings, for finished one-ear models without a count; an error there loses nothing."""
     jobs = {n: (k, []) for n, k in (("new", "twomic"), ("old", "twomic"), ("ears", "stereo"), ("undone", "twomic"))}
@@ -298,6 +320,7 @@ CHECKS = {
     "a damaged state": damaged_state,
     "finished by another session": finished_elsewhere,
     "other sound": other_sound,
+    "short of memory": short_of_memory,
     "words counted last": words_counted,
     "a part of more recordings": fewer_of_more,
     "queue.toml": the_queue,

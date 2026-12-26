@@ -11,8 +11,10 @@ the training runs as a command of its own. train_overnight.ipynb calls run().
 """
 import datetime
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -24,7 +26,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SOUND = "https://github.com/microsoft/MS-SNSD"
 COPY_EVERY = 10 * 60  # seconds between copies of the unfinished training's state
-ROOM = {"ms-snsd": 3e9, "dns4": 5e9}  # bytes of memory that must be free to make recordings beside a training
+# Bytes of memory that must be free to make recordings beside a training (they take 2 GB from MS-SNSD), and what must
+# stay free meanwhile: a training that saves its state or scores needs more for a while, and must not be the one to go
+ROOM, SPARE = {"ms-snsd": 5e9, "dns4": 8e9}, 1.5e9
 # The test recordings every model so far was scored on
 TEST = ("--count", 200, "--seed", 7, "--set", "scene.snr=[-3,-3]", "--set", "scene.point_noises=[1,3]")
 KEPT = ("resume.pt", "best.pt", "log.txt")
@@ -109,18 +113,25 @@ def free_memory():
         return 0
 
 
+def end(p):
+    """Kills a command() and the processes it started."""
+    if p.poll() is None:
+        os.killpg(p.pid, signal.SIGKILL)
+
+
 def command(*args, cwd=None, running=None):
     """Runs a command to its end and shows what it says. It is in the list
     `running` meanwhile."""
     args = [str(a) for a in args]
-    with subprocess.Popen(args, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as p:
+    with subprocess.Popen(args, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          start_new_session=True) as p:  # a group of its own, so its own workers end with it
         if running is not None:
             running.append(p)
         try:
             for line in p.stdout:
                 print(line, end="", flush=True)
         except BaseException:
-            p.kill()
+            end(p)
             raise
     if p.returncode:
         raise RuntimeError(f"{' '.join(args[:4])} ... stopped with exit code {p.returncode}")
@@ -130,7 +141,7 @@ class Worker:
     def __init__(self, out, work, hours, sound=None, queue=HERE / "queue.toml", repo=HERE.parent, copy_every=COPY_EVERY):
         self.out, self.work, self.repo, self.copy_every = Path(out), Path(work), Path(repo), copy_every
         self.jobs, self.sound = read_queue(queue), Path(sound) if sound else None
-        self.fetched, self.making, self.processes, self.ahead = set(), threading.Lock(), [], None
+        self.fetched, self.making, self.processes, self.ahead, self.gave_up = set(), threading.Lock(), [], None, False
         self.started, self.ends = time.time(), time.time() + hours * 3600
         self.status = {name: "finished before" if self.finished(name) else "waiting" for name, *_ in self.jobs}
         self.work.mkdir(parents=True, exist_ok=True)
@@ -181,8 +192,9 @@ class Worker:
 
     def make_ahead(self, number):
         """While model `number` trains, makes the next recordings the list
-        needs, if there is memory for it: they need no GPU, whose time is short."""
-        if self.ahead and self.ahead.is_alive():
+        needs, if there is memory for it: they need no GPU, whose time is short.
+        Once it failed, they are made when it's their turn."""
+        if self.gave_up or self.ahead and self.ahead.is_alive():
             return
         listed = self.work / "recordings.json"
         made, code = json.loads(listed.read_text()) if listed.exists() else [], self.code(self.head())
@@ -192,20 +204,38 @@ class Worker:
             if free_memory() >= ROOM[made_from["sound"]]:
                 self.ahead = threading.Thread(target=self.try_recordings, args=(trainer, made_from, code), daemon=True)
                 self.ahead.start()
+                threading.Thread(target=self.watch_memory, args=(self.ahead,), daemon=True).start()
             return
+
+    def watch_memory(self, ahead):
+        while ahead.is_alive():
+            if free_memory() < SPARE:
+                print("Too little memory to make recordings beside this training", flush=True)
+                self.gave_up = True
+                self.end_processes()
+            time.sleep(0.5)
+
+    def end_processes(self):
+        for p in self.processes:
+            end(p)
 
     def try_recordings(self, *args):
         try:
             self.recordings(*args)
         except (RuntimeError, OSError) as e:
+            self.gave_up = True
             print(f"Making recordings ahead: {e}. They are made again when it's their turn.", flush=True)
 
-    def recordings(self, *args):
+    def recordings(self, trainer, made_from, code):
+        """The folder with the recordings, made if this session hasn't yet."""
+        listed, key = self.work / "recordings.json", [trainer, made_from, code.name]
+        made = json.loads(listed.read_text()) if listed.exists() else []
+        if key in made:
+            return self.work / f"recordings-{made.index(key)}"
         with self.making:  # waits for those being made ahead
-            return self.make_recordings(*args)
+            return self.make_recordings(trainer, made_from, code)
 
     def make_recordings(self, trainer, made_from, code):
-        """The folder with the recordings, made if this session hasn't yet."""
         listed = self.work / "recordings.json"
         made = json.loads(listed.read_text()) if listed.exists() else []
         key = [trainer, made_from, code.name]
@@ -216,7 +246,9 @@ class Worker:
             command(sys.executable, "-m", f"{trainer}.make_scenes", folder, "train", *made_from["arguments"],
                     "--speech", speech, "--noise", noise, cwd=code, running=self.processes)
             made.append(key)
-            listed.write_text(json.dumps(made))
+            part = listed.with_suffix(".part")
+            part.write_text(json.dumps(made))
+            part.replace(listed)  # whole at once: it is read without waiting for the lock
         return self.work / f"recordings-{made.index(key)}"
 
     def train(self, number, name, trainer, made_from, settings):
@@ -309,8 +341,7 @@ class Worker:
         if not names:
             return
         print(f"\n===== counting the words of {len(names)} models", flush=True)
-        for p in self.processes:  # recordings made ahead aren't needed any more
-            p.kill()
+        self.end_processes()  # recordings made ahead aren't needed any more
         try:
             with self.making:
                 code, test, counted = self.code(self.head()), self.work / "recordings-test", self.work / "words.json"
@@ -335,8 +366,7 @@ class Worker:
             self.run_all()
             self.count_words()
         finally:
-            for p in self.processes:
-                p.kill()
+            self.end_processes()
 
     def run_all(self):
         self.report()

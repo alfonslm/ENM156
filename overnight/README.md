@@ -12,7 +12,8 @@ choose **Runtime > Run all**, sign in and allow Google Drive. It then trains the
 | `tests/test_worker.py` | tiny trainings on made-up sound, with cuts in them |
 
 Making 8000 recordings takes about 40 minutes on Colab's two processor cores (0.28 s each, measured on a machine
-without a GPU). Only the first model waits for them: later ones are made while a model trains, if memory allows.
+without a GPU). Only the first model waits for them: later ones are made while a model trains, if 5 GB of
+memory are free, and given up if it runs short.
 Recordings are made from MS-SNSD, or from a part of DNS-4 with `sound = "dns4"` (`twomic/get_dns4.py`).
 
 ## What is on Drive
