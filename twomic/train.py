@@ -27,6 +27,7 @@ from denoiser.features import analysis
 from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make_optimizer
 from denoiser.pipeline import loss_fn, target_frames
 
+from .hum import VERSION, filter_scenes
 from .inputs import run_model
 from .model import CheckpointSaver, describe, load_checkpoint, make_model
 from .resume import Progress
@@ -55,6 +56,16 @@ def load_scenes(cfg, split, max_scenes, only_used=False):
                              f"twomic.mics is {wanted}")
         scenes.append((noisy[:, wanted] if only_used else noisy, clean))
     return scenes
+
+
+def load_training_scenes(cfg, split):
+    """load_scenes() as the model hears them: through the hum filter with twomic.hum_filter."""
+    scenes = load_scenes(cfg, split, cfg["train"][f"max_{split}"], only_used=True)
+    if not cfg["twomic"]["hum_filter"]:
+        return scenes
+    mics = "".join(map(str, cfg["twomic"]["mics"]))
+    return filter_scenes(scenes, cfg["data"]["sample_rate"], resolve_path(cfg["twomic"]["scenes_dir"])
+                         / f"hum{VERSION}-{split}-{len(scenes)}-mics{mics}.npy")
 
 
 def as_float(wav):
@@ -221,7 +232,7 @@ def train(cfg):
         model = make_model(cfg).to(device)
     print_config(cfg, ("twomic", "target", "scene", "stft", "model", "tcn", "train", "pesq"))
     print(describe(cfg))
-    scenes, val = (with_target(load_scenes(cfg, split, tr[f"max_{split}"], only_used=True), cfg) for split in ("train", "val"))
+    scenes, val = (with_target(load_training_scenes(cfg, split), cfg) for split in ("train", "val"))
     release_freed_memory()
     crop, size = round(cfg["pesq"]["crop_seconds"] * cfg["data"]["sample_rate"]), cfg["pesq"]["batch_size"]
     scenes = [s for s in scenes if s[0].shape[1] >= crop]
