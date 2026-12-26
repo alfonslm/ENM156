@@ -36,9 +36,11 @@ KEPT = ("resume.pt", "best.pt", "log.txt")
 
 def read_queue(path):
     """[(name, trainer, recordings, settings)], checked; recordings has the
-    make_scenes arguments and which speech and noise they are made from."""
+    make_scenes arguments and which speech and noise they are made from.
+    Jobs with on_hold = true are checked and left out."""
     queue, jobs = tomllib.loads(Path(path).read_text()), []
     for job in queue.get("job", []):
+        on_hold = job.pop("on_hold", False)
         if job.keys() != {"name", "recordings", "settings"} or not re.fullmatch(r"\w+", str(job["name"])):
             raise SystemExit(f"{path}: a job needs a name of letters, digits and _, recordings and settings: {job}")
         made = queue.get("recordings", {}).get(job["recordings"])
@@ -47,7 +49,8 @@ def read_queue(path):
         made = {"sound": "ms-snsd", **made}
         if made["sound"] not in ("ms-snsd", "dns4"):
             raise SystemExit(f"{path}: {job['recordings']}: sound must be ms-snsd or dns4")
-        jobs.append((job["name"], made.pop("trainer"), made, job["settings"]))
+        if not on_hold:
+            jobs.append((job["name"], made.pop("trainer"), made, job["settings"]))
     names = [name for name, *_ in jobs]
     if len(set(names)) < len(names):
         raise SystemExit(f"{path}: two jobs have the same name")

@@ -7,7 +7,7 @@ choose **Runtime > Run all**, sign in and allow Google Drive. It then trains the
 | File | |
 |---|---|
 | `train_overnight.ipynb` | the notebook: Drive, the code, and the call to the worker |
-| `queue.toml` | what to train; add a `[[job]]` for a new model, under a new name |
+| `queue.toml` | what to train; add a `[[job]]` for a new model, under a new name; `on_hold = true` keeps one there without training it |
 | `worker.py` | makes the recordings, trains, saves and carries on |
 | `tests/test_worker.py` | tiny trainings on made-up sound, with cuts in them |
 

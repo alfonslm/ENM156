@@ -302,12 +302,15 @@ def fewer_of_more(tmp, rng):
 
 
 def the_queue(tmp, rng):
-    """queue.toml's jobs are well formed and their settings exist."""
+    """queue.toml's jobs are well formed and their settings exist; those on hold are left out."""
     jobs = read_queue(ROOT / "overnight" / "queue.toml")
     for _, trainer, _, settings in jobs:
         cfg = KINDS[trainer].settings.load_settings(settings)
         KINDS[trainer].train.make_model(cfg)
-    return len(jobs) > 0
+    held = tmp / "held.toml"
+    held.write_text((ROOT / "overnight" / "queue.toml").read_text().replace(
+        'name = "tcn_2mic_8ms_loop"', 'on_hold = true\nname = "tcn_2mic_8ms_loop"'))
+    return len(jobs) > 0 and len(read_queue(held)) == len(jobs) - 1
 
 
 CHECKS = {

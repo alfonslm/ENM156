@@ -108,6 +108,18 @@ into about 32 bands, narrow at low frequencies and wide at high ones, and the
 direction into `twomic.direction_bands` (8). The output still has every
 frequency bin.
 
+**Steady hums:** `--set twomic.hum_filter=true` takes steady tones below about
+900 Hz (mains hum, motors) out before the model hears the sound, and the
+checkpoint remembers it. An 8 ms frame can't tell a hum from the voice next to
+it, but `hum.py` predicts it from sound more than 100 ms old, so it adds no
+delay. It needs one to two seconds to settle on a new hum, does nothing about
+noise without tones, and may take out a tone somebody holds as steadily as a
+machine. Measured on simulated scenes at -3 dB with a three-microphone 8 ms TCN
+that was trained without the filter: on 8 made-up hums the SNR went from 1.0 to
+6.1 dB and the clarity (ESTOI) from 0.646 to 0.748; on 90 mixed noises and 32
+traffic recordings nothing changed by more than 0.2 dB on average. In Python it
+takes about 4 % of the sound's length to compute.
+
 For a hard test, such as speech at -3 dB in two to four mixed noises, make
 scenes with `--set scene.snr=[-3,-3] --set scene.point_noises=[1,3]`.
 
@@ -143,6 +155,7 @@ microphones:
 | `get_dns4.py` | fetches a small part of the DNS-4 speech and noise, for `make_scenes.py` |
 | `make_scenes.py` | writes scenes as parquet files, from WAV folders or VoiceBank-DEMAND |
 | `target.py` | the compressor and de-esser of the training target |
+| `hum.py` | takes steady tones out before the model hears the sound |
 | `inputs.py` | what the model sees |
 | `model.py` | the project's MLP and TCN with a wider first layer, checkpoints |
 | `train.py`, `evaluate.py`, `denoise.py`, `words.py` | the commands above, and the word count |
@@ -153,7 +166,7 @@ microphones:
 
 - **Never tried with real microphones.** All results are on simulated rooms.
 - Not in the plugin: it treats a stereo track as two separate recordings, and
-  `plugin/tools/export.py` doesn't know this input. The one-microphone models
+  `plugin/tools/export.py` doesn't know this input or the hum filter. The one-microphone models
   are normal checkpoints.
 - `denoise.py` handles whole files. The frames are causal, so live use is
   possible, but there is no streaming version yet.

@@ -16,12 +16,15 @@ the microphones of twomic.mics in that order.
 """
 import random
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 
 from denoiser import pipeline
 from denoiser.features import analysis, compress, synthesis, to_frames
 from denoiser.nets import TCN
+
+from .hum import remove_hum
 
 
 def n_inputs(cfg):
@@ -116,4 +119,9 @@ def run_model(model, wavs, cfg):
 
 
 def enhance(model, wavs, cfg):
+    """Whole recordings (..., mics, samples), through the hum filter first if the model has one. Training
+    doesn't come here: its scenes are filtered beforehand (train.py)."""
+    if cfg["twomic"]["hum_filter"]:
+        flat = wavs.reshape(-1, *wavs.shape[-2:]).cpu().numpy()
+        wavs = torch.from_numpy(np.stack([remove_hum(w, cfg["data"]["sample_rate"]) for w in flat])).to(wavs).view(wavs.shape)
     return run_model(model, wavs, cfg)[0]
