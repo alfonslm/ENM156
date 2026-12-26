@@ -105,18 +105,22 @@ class Stepper:
 def late_size(cfg):
     """How many numbers per frame the late network gives."""
     own = cfg["twomic"]
-    return (2 * own["late_bins"]) ** 2 * own["late_taps"] if own["late_taps"] else pipeline.io_sizes(cfg)[1]
+    return 2 * (2 * own["late_bins"]) ** 2 * own["late_taps"] if own["late_taps"] else pipeline.io_sizes(cfg)[1]
 
 
-def mixed(weights, spec, cfg):
-    """The late output of twomic.late_taps, (..., F, T): each low bin's real and
-    imaginary part is a weighted sum of all the low bins' in the last frames of
-    `spec`. The weights (..., T, late_size) are the network's."""
+def low_past(heard, first, cfg):
+    """(..., T, n): the low bins of the last twomic.late_taps frames, of the sound heard and of the first output."""
     taps, bins = cfg["twomic"]["late_taps"], cfg["twomic"]["late_bins"]
-    low = to_frames(spec[..., :bins, :])  # (..., T, 2 bins)
-    past = torch.stack([F.pad(low, (0, 0, k, 0))[..., :low.shape[-2], :] for k in range(taps)], dim=-2).flatten(-2)
-    out = torch.einsum("...ti,...toi->...to", past, weights.unflatten(-1, (2 * bins, -1)))
-    return F.pad(from_frames(out), (0, 0, 0, spec.shape[-2] - bins))
+    low = torch.cat([to_frames(s[..., :bins, :]) for s in (heard, first)], dim=-1)  # (..., T, 4 bins)
+    return torch.stack([F.pad(low, (0, 0, k, 0))[..., :low.shape[-2], :] for k in range(taps)], dim=-2).flatten(-2)
+
+
+def mixed(weights, heard, first, cfg):
+    """The late output of twomic.late_taps, (..., F, T): each low bin's real and
+    imaginary part is a weighted sum of all in low_past. The weights (..., T, late_size) are the network's."""
+    bins = cfg["twomic"]["late_bins"]
+    out = torch.einsum("...ti,...toi->...to", low_past(heard, first, cfg), weights.unflatten(-1, (2 * bins, -1)))
+    return F.pad(from_frames(out), (0, 0, 0, heard.shape[-2] - bins))
 
 
 def add_late(pred, x, spec, cfg):
@@ -127,11 +131,11 @@ def add_late(pred, x, spec, cfg):
     where the late output starts, a compressed one would hardly learn."""
     first, late = pred.split([pipeline.io_sizes(cfg)[1], late_size(cfg)], dim=-1)
     shift = cfg["twomic"]["late_frames"]
-    heard = F.pad(spec, (shift, 0))[..., :spec.shape[-1]]
+    first = pipeline.output_spec(first, x, spec, cfg)
+    heard, before = (F.pad(s, (shift, 0))[..., :spec.shape[-1]] for s in (spec, first))
     if cfg["twomic"]["late_taps"]:
-        return pipeline.output_spec(first, x, spec, cfg), mixed(late, heard, cfg)
-    mask = pipeline.bound_mask(late, cfg["model"]["mask_bound"])
-    return pipeline.output_spec(first, x, spec, cfg), from_frames(mask) * heard
+        return first, mixed(late, heard, before.detach(), cfg)
+    return first, from_frames(pipeline.bound_mask(late, cfg["model"]["mask_bound"])) * heard
 
 
 def sum_loss(out, target, cfg):

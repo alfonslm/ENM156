@@ -15,10 +15,12 @@ late_channels = 0 # above 0: a second network of this many channels hears the sa
 late_frames = 1 # how many hops later: 1 = 4 ms with hop = 64. 0 = at the same time, to compare with
 late_taps = 0 # 0: the late output is a mask on the one frame it was made from, which can't follow a tone slower than a
               # frame. Above 0: every low frame it plays is mixed from this many past frames (all their bins up to
-              # late_bins, new weights each time), which can continue a low tone or rumble; 10 = 40 ms with hop = 64
+              # late_bins, of the sound heard and of the first output, new weights each time), which can continue a low
+              # tone or rumble; 10 = 40 ms with hop = 64
 late_bins = 5 # with late_taps: how many of the lowest bins it uses and plays; 5 = up to 500 Hz with n_fft = 128
-late_reward = 0.0 # with late_channels: loss weight that makes the late output do the work below late_range. There the
-                  # untouched sound plus the late output alone should be the voice; above, the late output should be silent
+late_only = false # true: the first output's network is locked and only the late one trained, to make up for what the
+                  # first leaves. train.init_from is then a trained model, with one output or two
+late_reward = 0.0 # with late_channels: loss weight of the sum's SNR below late_range, paid to the late output only
 late_range = 200.0 # Hz
 target = "processed" # what the model is trained towards: "clean", the talker as recorded, or "processed", that
                      # voice made easier to follow (see [target])

@@ -114,11 +114,27 @@ class TwoOutputs(nn.Module):
         if own["late_taps"]:
             self.late.out = nn.Conv1d(own["late_channels"], late_size(cfg), 1)
             nn.init.zeros_(self.late.out.weight)
+            n = late_size(cfg) // (2 * own["late_bins"])
+            self.register_buffer("evened", torch.eye(n))  # see train.even_out
         nn.init.zeros_(self.late.out.bias)  # starts out nearly silent
 
     def forward(self, x):
-        late = nn.functional.pad(self.late(x), (0, 0, self.shift, 0))[..., :x.shape[-2], :]
+        late = self.late(x)
+        if hasattr(self, "evened"):
+            late = (late.unflatten(-1, (-1, len(self.evened))) @ self.evened).flatten(-2)
+        late = nn.functional.pad(late, (0, 0, self.shift, 0))[..., :x.shape[-2], :]
         return torch.cat([self.first(x), late], dim=-1)
+
+
+def with_late(one, cfg):
+    """model.TwoOutputs for the trained one-output model `one`: its network is
+    the first, and where the late one has the same size it starts from it too."""
+    model = make_model(cfg)
+    model.first.load_state_dict(one.state_dict())
+    ours = model.late.state_dict()
+    model.late.load_state_dict({k: one.state_dict()[k] if not k.startswith("out.") and v.shape == one.state_dict()[k].shape
+                                else v for k, v in ours.items()})
+    return model
 
 
 def with_inputs(size, cfg):
