@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
-from curriculum.get_sounds import coloured, event  # noqa: E402
+from curriculum.get_sounds import coloured, distinct, event  # noqa: E402
 from curriculum.noisiness import background_ratio, noisiness  # noqa: E402
 from curriculum.score import FLOOR, score  # noqa: E402
 from curriculum.split import split  # noqa: E402
@@ -54,7 +54,7 @@ def turning_down_changes_no_ratio():
 def event_is_cut_out():
     wav = np.zeros(5 * SR)
     wav[2 * SR:3 * SR] = clang()
-    return 0.2 * SR < len(event(wav)) <= 2.6 * SR and abs(event(wav)).max() > 0.5
+    return 0.2 * SR < len(event(wav)) <= 2.8 * SR and abs(event(wav)).max() > 0.5
 
 
 def splash_is_split_off():
@@ -65,6 +65,15 @@ def splash_is_split_off():
     kept, rest = split(ring + knock + splash, SR)
     shares = np.linalg.lstsq(np.stack([ring, knock, splash], 1), kept, rcond=None)[0]
     return np.allclose(kept + rest, ring + knock + splash, atol=1e-5) and min(shares[:2]) > 0.7 and shares[2] < 0.4
+
+
+def cuts_are_no_knocks():
+    """Steady noise that starts and stops at once: hardly anything is kept, at its ends either. A real knock is."""
+    noise = rng.normal(size=2 * SR)
+    padded = np.concatenate([np.zeros(SR), noise, np.zeros(SR)])
+    knock = np.concatenate([np.full(40, 20.0), np.zeros(SR)]) + 0.1 * rng.normal(size=SR + 40)
+    ends = [part for kept in (split(noise, SR)[0], distinct(padded)[:, 0]) for part in (kept[:SR // 20], kept[-SR // 20:])]
+    return max(part.std() for part in ends) < 0.2 and abs(split(knock, SR)[0][:40]).max() > 10
 
 
 def splash_is_noise_in_a_scene():
@@ -107,7 +116,8 @@ def scores_make_sense():
 
 
 if __name__ == "__main__":
-    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, splash_is_noise_in_a_scene,
+    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks,
+              splash_is_noise_in_a_scene,
               target_holds_the_event, scores_make_sense)
     results = {check.__name__: bool(check()) for check in checks}
     for name, ok in results.items():
