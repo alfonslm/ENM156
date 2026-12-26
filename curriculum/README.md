@@ -63,7 +63,7 @@ also saves a few scenes as separate `-before.wav` and `-after.wav` files.
 
 | | Goal | Measured by |
 |---|---|---|
-| noise | 20 dB of what is noise-like removed, in every test | `noise` |
+| noise | at least 20 dB of what is noise-like removed, in every test | `noise` |
 | delay | at most 8 ms in total | frame length plus computing time. The N-DNS challenge counts the same way: the STFT window, the encoder and decoder's computing time, and any lag of the network |
 
 `si_sdr` is there to compare with other models. These scenes aren't the N-DNS challenge's, so it
