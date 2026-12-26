@@ -14,6 +14,8 @@ arrival times between them alone.
 It adds no delay: the resampling looks LATE samples ahead, and since the
 prediction only needs older sound it is simply made that much earlier.
 """
+import multiprocessing
+import os
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -90,7 +92,10 @@ def filter_scenes(scenes, sr, file):
     if not file.exists():
         part = file.with_suffix(".part")
         kept = np.lib.format.open_memmap(part, mode="w+", dtype="int16", shape=shape)
-        with ProcessPoolExecutor() as pool:
+        # One thread for each process: more only wait for each other on matrices this small, minutes for a scene on
+        # a busy machine. BLAS reads the setting as it is loaded, so the processes must be new ones, not forks.
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+        with ProcessPoolExecutor(mp_context=multiprocessing.get_context("spawn")) as pool:
             for i, wav in enumerate(pool.map(one_scene, ((noisy, sr) for noisy, _ in scenes), chunksize=8)):
                 kept[i] = wav
                 if i % 500 == 499:
