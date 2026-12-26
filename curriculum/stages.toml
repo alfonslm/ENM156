@@ -1,0 +1,59 @@
+# The stages curriculum/run.py trains, from easy to hard. scenes: recordings of 4 s to make; epochs: rounds over
+# them; recordings: settings of twomic/make_scenes.py; training: more settings of twomic/train.py. Their speech and
+# noise are the folders of get_sounds.py with the same name, or the one in `sounds`. target: raise it by one when what a
+# model should give changes; hours of training with an older one count less in the records (1 if not given)
+
+[model]
+# The goal is at most 8 ms of delay in total. A frame delays the sound by its own length, and computing it comes on
+# top: 120 samples are 7.5 ms, which leaves half a millisecond for that. The voice is judged by its clarity (ESTOI) and, in the waveform, against the dry voice (snr_weight)
+settings = ["model.type='tcn'", "stft.n_fft=120", "stft.hop=60", "twomic.target='clean'", "twomic.snr_weight=1.0"]
+
+[stage.1_white]
+scenes = 2000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.rt60=[0,0]"] # no echoes: the target is the dry voice itself
+
+[stage.2_coloured]
+scenes = 1000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.rt60=[0,0]"]
+
+[stage.3_steady]
+scenes = 2000
+epochs = 10
+recordings = ["scene.snr=[-8,20]"]
+
+[stage.4_all]
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05"] # noise alone must become silence
+
+[stage.5_leftovers]
+leftovers = true # stage 4's sounds, and a third more noise like what stage 4's model leaves behind (leftovers.py)
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05"]
+
+[stage.6_distinct]
+sounds = "4_all" # with louder and more frequent distinct sounds, because a loss of a quiet one hardly counts
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
+
+[stage.7_hums] # stage 6's kind of recordings, with a hum in about 1 of 4
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
+training = ["twomic.hum_filter=true"] # twomic/hum.py takes steady hums out before the model
+
+[stage.8_gate] # a voice closes the gate on distinct sounds it covers; without a voice, or louder than it, they stay.
+# voice_gate is in dB, 0 = off. Distinct sounds are quieter here than before, or nothing would be covered; without a voice, in
+# 1 of 5 recordings, they are above the noise. Their compression (twomic/body.py) comes after the model: trained towards it
+# (scene.body_ratio=2), the model turned them down 2 to 4 dB more. snr_silence keeps recordings with nothing to keep from
+# rewarding ever less sound
+sounds = "7_hums"
+target = 2
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.2", "scene.event_level=[-15,15]", "scene.event_level_alone=[5,25]", "scene.event_share=0.8", "scene.voice_gate=8"]
+training = ["twomic.hum_filter=true", "model.mask_bound=1.5", "twomic.snr_silence=20"] # the second lets the model turn sound up

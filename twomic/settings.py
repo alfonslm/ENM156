@@ -22,7 +22,8 @@ def check_own(own, update, source):
                 hint = f"; did you mean {section}.{near[0]}?" if near else ""
                 raise SystemExit(f"unknown setting {name} in twomic/settings.toml (from {source}){hint}")
             kind = type(own[section][key])
-            if problem := check_kind(name, value, Setting(kind, item=float if kind is list else None)):
+            item = (float, list) if name == "scene.places" else float  # a place can be [behind, up, out]
+            if problem := check_kind(name, value, Setting(kind, item=item if kind is list else None)):
                 raise SystemExit(f"{problem} (from {source})")
 
 

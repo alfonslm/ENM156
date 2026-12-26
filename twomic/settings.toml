@@ -23,6 +23,8 @@ snr_weight = 0.0 # loss weight of the output's SNR against the target, in the wa
                  # hardly see the phase, so with this off a model can sound clear and still have a low SNR
 snr_scale = 5.0 # its typical size, dB below snr_goal
 snr_goal = 30.0 # dB from where on a better SNR hardly counts
+snr_silence = 0 # dB; a target this far below the sound heard, or fainter, counts as this loud in the SNR. Without it a
+                # silent target asks for endlessly less output, and a few of them teach the model to go quiet. 0 = off
 speech_weight = 0.0 # loss weight of the SNR where the target speaks, the mean over its frames in dB, so quiet speech
                     # counts as much as loud; 0 = off. With snr_goal and snr_scale, like the next one
 pause_weight = 0.0 # loss weight of the noise left where the target is silent, in dB below its speech; 0 = off.
@@ -35,6 +37,8 @@ words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech reco
 words_scale = 1.0 # its typical size, nats per letter
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
+init_share = 1.0 # with train.init_from: how much of that model's weights to start from, the rest being fresh random ones.
+                 # Less than 1 makes earlier training pull less, for when the target has changed; 0 = a fresh start
 resume = false # true: carry on a training that was cut off from its last finished epoch, kept in resume.pt in
                # output_dir (about three times the model), which is deleted when the training is done
 
@@ -43,7 +47,7 @@ resume = false # true: carry on a training that was cut off from its last finish
 # a room, picked up by microphones in a line. Pairs are ranges, drawn anew per scene
 seconds = 4.0
 places = [0.0, 0.00535, 0.0107, 0.0214] # m each microphone is behind the first, away from the talker; must be the
-                 # real ones' places. A model can listen to some of them only (twomic.mics). 0.0107 is half a sample
+                 # real ones' places. Not in a line: [behind, up, out from the head] instead of a number. A model can listen to some of them only (twomic.mics). 0.0107 is half a sample
                  # of travel time at 16 kHz; above 0.0214 the direction gets ambiguous near 8 kHz
 talker_angle = 20 # degrees the talker may be off the line through the microphones (microphone 0 is the nearest)
 talker_distance = [0.3, 1.5] # m
@@ -53,6 +57,17 @@ rt60 = [0.15, 0.6] # s until the echoes have died out (by 60 dB); [0, 0] = no ec
 point_noises = [0, 3] # noise sources at a place in the room, each with its own echoes
 directions = 24 # directions the all-round background noise comes from
 snr = [-5, 15] # dB at microphone 0, speech with its echoes against all noise
+noise_only_share = 0.0 # share of the scenes where nobody talks: the target is silence, or the distinct sound alone
+event_share = 0.5 # share of the scenes with a distinct sound in them, such as something falling, if make_scenes.py gets
+                  # --events
+event_level = [0, 10] # dB its loudest 0.1 s is above the voice or the noise, whichever is louder
+event_level_alone = [] # the same where nobody talks, then above the noise; [] = event_level, above the noise or the voice
+                      # that would have been there
+keep_events = true # a model should keep it; false: it counts as noise
+voice_gate = 0 # the model may drop a distinct sound while the voice is this many dB louder (twomic/gate.py): it is then
+               # turned down in the target, and counts as noise. Higher closes less often; 0 = off, it is always kept
+body_ratio = 1.0 # above 1, a distinct sound is compressed in the target, after the gate: its quiet body comes up and its peaks
+                 # go down (twomic/body.py). dB in for every dB out. Needs model.mask_bound above 1 to be learnt
 speech_level = -24.0 # dBFS of the speech frames at microphone 0, VoiceBank's typical level
 self_noise_db = -69.0 # dBFS of each microphone's own hiss
 mic_gain_db = 1.0 # spread (standard deviation) of the other microphones' level error

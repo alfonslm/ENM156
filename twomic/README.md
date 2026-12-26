@@ -11,7 +11,7 @@ combined before it.
 
 ## What is needed
 
-- Microphones of the same kind in a line pointing at the talker, recorded at
+- Microphones of the same kind, normally in a line pointing at the talker, recorded at
   the same moment: the channels of one audio interface. The nearest to the
   talker is number 0.
 - A model trained for their places. The simulated recordings have four, and a
@@ -25,7 +25,8 @@ combined before it.
   | `[0, 1, 2]` | 5.35 mm (the centre) and 10.7 mm |
 
   For other places, make new scenes with `--set scene.places=...` (in metres)
-  and train again.
+  and train again. A microphone outside the line is `[behind, up, out from the
+  head]` instead of a number.
 
 Staggering the samplers in time doesn't help: below 8 kHz the extra points
 follow from their neighbours, and a trained network did no better with them.
@@ -130,6 +131,9 @@ and `[pesq]`'s batch size and piece length of `config.toml`
 (`train.output_dir` is replaced by `twomic.output_dir`). `--set` works for
 both; a `--config` file can only hold `config.toml`'s.
 
+**Distinct sounds:** `make_scenes --events FOLDER` puts one, such as something falling, into half of the
+scenes (`scene.event_share`), as part of what a model should give. `curriculum/` uses it.
+
 ## The simulated sound
 
 Each scene (`scene.py`) is a room of random size with a talker, up to three
@@ -155,6 +159,8 @@ microphones:
 | `make_scenes.py` | writes scenes as parquet files, from WAV folders or VoiceBank-DEMAND |
 | `target.py` | the compressor and de-esser of the training target |
 | `hum.py` | takes steady tones out before the model hears the sound |
+| `body.py` | compresses a distinct sound in the target, so that its quiet body is heard (`scene.body_ratio`, off by default) |
+| `gate.py` | turns a distinct sound in the target down while the voice covers it (`scene.voice_gate`, off by default) |
 | `inputs.py` | what the model sees |
 | `model.py` | the project's MLP and TCN with a wider first layer, checkpoints |
 | `train.py`, `evaluate.py`, `denoise.py`, `words.py` | the commands above, and the word count |

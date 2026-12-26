@@ -106,10 +106,13 @@ def swap_in_clean(noisy, clean, share):
     return torch.where(swap[:, None, None], clean[:, None], noisy)
 
 
-def soft_snr(est, target, goal):
+def soft_snr(est, target, goal, heard=None, silence=0):
     """dB of the target over what differs from it, per clip; never above goal,
-    so clips that are nearly right don't outweigh the others."""
+    so clips that are nearly right don't outweigh the others. heard, silence:
+    a target `silence` dB below the sound heard, or fainter, counts as about that loud."""
     power = target.pow(2).sum(-1) + 1e-8
+    if silence:
+        power = power + 10 ** (-silence / 10) * heard.pow(2).sum(-1)
     return 10 * torch.log10(power / ((est - target).pow(2).sum(-1) + 10 ** (-goal / 10) * power))
 
 
@@ -134,6 +137,13 @@ def speech_and_pauses(est, target, n, speech_range, goal):
     db = 10 * torch.log10(against / (power(est - target) + 10 ** (-goal / 10) * against))
     pause = 1 - speech
     return tuple((db * part).sum() / part.sum().clamp(min=1) for part in (speech, pause))
+
+
+@torch.no_grad()
+def blend(model, fresh, share):
+    """model's weights become share of its own and the rest of fresh's."""
+    for own, new in zip(model.parameters(), fresh.parameters(), strict=True):
+        own.lerp_(new, 1 - share)
 
 
 class WrongWords:
@@ -185,7 +195,7 @@ class Loss:
             terms["estoi"] = -self.estoi(est, target).mean()
             total = total + own["clarity_weight"] * (1 - terms["estoi"]) / own["clarity_scale"]
         if own["snr_weight"]:
-            terms["snr"] = soft_snr(est, target, own["snr_goal"]).mean()
+            terms["snr"] = soft_snr(est, target, own["snr_goal"], noisy[:, 0], own["snr_silence"]).mean()
             total = total + own["snr_weight"] * (own["snr_goal"] - terms["snr"]) / own["snr_scale"]
         if own["speech_weight"] or own["pause_weight"]:
             scores = speech_and_pauses(est, target, round(own["speech_frame"] * self.cfg["data"]["sample_rate"]),
@@ -227,7 +237,16 @@ def train(cfg):
     device = get_device(cfg)
     print(f"Using device: {describe_device(device)}")
     if tr["init_from"]:
+        bound, hum_filter = cfg["model"]["mask_bound"], cfg["twomic"]["hum_filter"]
+        share = cfg["twomic"]["init_share"]
         model, cfg = load_checkpoint(resolve_path(tr["init_from"]), cfg, device)
+        cfg["twomic"]["hum_filter"] |= hum_filter  # a checkpoint from before the filter says no
+        if bound != cfg["model"]["mask_bound"]:  # has no weights, so the model can go on with another one
+            print(f"model.mask_bound: {cfg['model']['mask_bound']} until now, {bound} from here on")
+            cfg["model"]["mask_bound"] = bound
+        if share < 1:
+            print(f"Starting from {share:.0%} of {tr['init_from']} and {1 - share:.0%} of fresh weights")
+            blend(model, make_model(cfg).to(device), share)
     else:
         model = make_model(cfg).to(device)
     print_config(cfg, ("twomic", "target", "scene", "stft", "model", "tcn", "train", "pesq"))

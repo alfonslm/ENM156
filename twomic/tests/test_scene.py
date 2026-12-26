@@ -13,7 +13,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import active_power  # noqa: E402
-from twomic.scene import C, NoisePool, coherent_noise, diffuse, make_scene, on_sphere, room_response  # noqa: E402
+from twomic.scene import C, NoisePool, coherent_noise, diffuse, from_first, make_scene, on_sphere, room_response  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 
 SR = 16000
@@ -77,7 +77,7 @@ def all_round_noise():
     textbook result for a diffuse field. 5 cm, where it drops well below 1."""
     rng = np.random.default_rng(1)
     pool = NoisePool({"hiss": rng.normal(size=60 * SR)})
-    pairs = [diffuse(pool, "hiss", 2 * SR, [0, 0.05], np.array([1.0, 0, 0]), 24, SR, rng) for _ in range(30)]
+    pairs = [diffuse(pool, "hiss", 2 * SR, np.array([[0, 0, 0], [-0.05, 0, 0]]), 24, SR, rng) for _ in range(30)]
     freqs = np.array([500, 1500, 3000, 5000])
     return np.allclose(coherence(pairs, freqs), np.sinc(2 * freqs * 0.05 / C), atol=0.1)
 
@@ -89,7 +89,7 @@ def noise_direction():
     pool = NoisePool({"hiss": np.random.default_rng(1).normal(size=20 * SR)})
     for seed in range(4):
         towards = on_sphere(1, np.random.default_rng(seed))[0]
-        a, b = diffuse(pool, "hiss", 8192, [0, 0.05], axis, 1, SR, np.random.default_rng(seed))
+        a, b = diffuse(pool, "hiss", 8192, np.stack([0 * axis, -0.05 * axis]), 1, SR, np.random.default_rng(seed))
         ok &= np.allclose(phase_delay(a, b, [500, 1500]), 0.05 * (towards @ axis) / C, atol=1e-6)
     return ok
 
@@ -131,10 +131,32 @@ def third_microphone():
     noisy, _, _ = make_scene(rng.normal(size=2 * SR), NoisePool({"n": rng.normal(size=20 * SR)}), cfg, rng)
     late = phase_delay(noisy[:, 0], noisy[:, 2], [1000, 3000], n=2 * SR)
     freqs = np.array([500, 1500, 3000, 5000])
-    tail = [coherent_noise(np.array([0, 0.05, 0.1]), 2 * SR, SR, rng) for _ in range(30)]
+    tail = [coherent_noise(np.outer([0, 0.05, 0.1], [0.6, 0, 0.8]), 2 * SR, SR, rng) for _ in range(30)]
     return np.allclose(late, cfg["scene"]["places"][2] / C, atol=2e-6) and all(
         np.allclose(coherence([(t[a], t[b]) for t in tail], freqs), np.sinc(2 * freqs * d / C), atol=0.1)
         for a, b, d in ((0, 1, 0.05), (1, 2, 0.05), (0, 2, 0.1)))
+
+
+def not_in_a_line():
+    """[behind, up, out]: a talker in front reaches only what is behind later,
+    and the places keep their distances whichever way the wearer looks."""
+    triangle = [[0, 0, 0], [0.01, 0.006, 0], [0.01, 0, 0.007], 0.02]
+    ok = True
+    for heading in (0.0, 1.0, 4.0):
+        axis = np.array([np.cos(heading), np.sin(heading), 0])
+        mics = from_first({"places": triangle}, axis)
+        ok &= np.allclose(-mics @ axis, [0, 0.01, 0.01, 0.02]) and np.allclose(mics[:, 2], [0, 0.006, 0, 0])
+        ok &= np.allclose(np.linalg.norm(mics, axis=1), [0, np.hypot(0.01, 0.006), np.hypot(0.01, 0.007), 0.02])
+    for wrong in ([[0, 0, 0]], [0.01, 0.02], [0, [0.01, 0.01]], [[0, 0.01, 0], 0.02]):
+        try:
+            from_first({"places": wrong}, axis)
+            ok = False
+        except SystemExit:
+            pass
+    cfg = load_settings(["scene.places=[0, [0.01, 0.006, 0], 0.02]"])
+    noise = np.random.default_rng(2).normal(size=9 * SR)
+    noisy, _, _ = make_scene(noise[:SR], NoisePool({"n": noise}), cfg, np.random.default_rng(3))
+    return ok and noisy.shape == (SR, 3)
 
 
 def bad_setting():
@@ -158,6 +180,7 @@ CHECKS = {
     "scene: parts, SNR, repeatable": scene_parts,
     "scene: second microphone's delay and level": microphones_differ,
     "scene: third microphone": third_microphone,
+    "scene: microphones that are not in a line": not_in_a_line,
     "settings: misspelt ones refused": bad_setting,
 }
 
