@@ -20,7 +20,8 @@ are known apart, and the output is compared with them directly:
             (what the output has too much or too little there, against the noise)
   noise_a   the same with the A curve, nearer to what is heard: rumble hardly counts
   voice     dB the voice is turned down where it stands out by 6 dB
-  event     the same for the distinct sound. 0 = kept, 20 = as good as gone
+  event     the same for the distinct sound. 0 = kept, 20 = as good as gone. Only where its loudest 0.1 s is at most
+            10 dB below the voice's: nobody would miss a quieter one
   clarity   ESTOI against the dry voice (scenes without a distinct sound)
   SNR       dB of the voice, and the distinct sound, over what differs from them
   si_sdr    the same whatever the output's volume
@@ -68,6 +69,7 @@ SETS = {  # speech, noise, distinct sounds
 PLACES = [0.0, 0.00535, 0.0107, 0.0214, [0.00927, 0.00535, 0.0], [0.00927, -0.00535, 0.0]]
 LEVELS = (-3, 5, 15)
 STANDS_OUT = 6.0  # dB
+CLEAR = -10.0  # dB of a distinct sound against the voice, the loudest 0.1 s of both, from where on it counts
 FRAME = 512
 FLOOR = 40.0  # dB; more than this counts as this
 SAMPLES = {("fresh", -3), ("all", -3), ("all", 5), ("all+event", 5)}  # the first scene of each
@@ -126,6 +128,12 @@ def kurtosis(power):
     return float(np.median((power ** 2).mean(0)))
 
 
+def loudness(event, voice, sr):
+    """dB of the event against the voice, the loudest 0.1 s of both."""
+    loudest = [np.convolve(np.square(wav, dtype=float), np.ones(sr // 10), "valid").max() for wav in (event, voice)]
+    return float(10 * np.log10((loudest[0] + 1e-12) / (loudest[1] + 1e-12)))
+
+
 def score(heard, voice, event, out, sr):
     target = voice + event
     v, e, n, o = (spectrum(w) for w in (voice, event, heard - target, out))
@@ -139,7 +147,7 @@ def score(heard, voice, event, out, sr):
            "snr": float(10 * np.log10((target @ target) / ((out - target) @ (out - target) + 1e-9))),
            "si_sdr": si_sdr(target, out), "event": np.nan, "clarity": np.nan}
     if event.any():
-        row["event"] = lowered(pe[at_event].sum(), po[at_event].sum()) if at_event.any() else np.nan
+        row["event"] = lowered(pe[at_event].sum(), po[at_event].sum()) if at_event.any() and loudness(event, voice, sr) > CLEAR else np.nan
     else:
         row["clarity"] = compute_stoi(voice, out, sr, extended=True)
     level = (pv + pe).sum(1)
@@ -236,10 +244,13 @@ def write_record(args, name, path, results):
 def write_samples(folder, scenes, outputs, before, after, sr):
     """NAME-dry.wav (what a model should give), NAME-before.wav and NAME-after.wav at the same volume, and samples.json with the scores of each."""
     folder.mkdir(parents=True, exist_ok=True)
-    scores = {}
-    for (kind, level, heard, voice, event), out, b, a in zip(scenes, outputs, before, after):
+    scores, clearest = {}, {}
+    for i, (kind, level, _, voice, event) in enumerate(scenes):  # with a distinct sound, the scene where it is loudest
+        if event.any() and (kind, level) in SAMPLES:
+            clearest[kind, level] = max(clearest.get((kind, level), (-np.inf, i)), (loudness(event, voice, sr), i))
+    for i, ((kind, level, heard, voice, event), out, b, a) in enumerate(zip(scenes, outputs, before, after)):
         name = f"{kind.replace('+', '-')}-{level}dB"
-        if (kind, level) not in SAMPLES or name in scores:
+        if (kind, level) not in SAMPLES or name in scores or clearest.get((kind, level), (0, i))[1] != i:
             continue
         dry = voice + event
         gain = 0.9 / max(abs(wav).max() for wav in (dry, heard[:, 0], out))
