@@ -2,25 +2,27 @@
 # them; recordings: settings of twomic/make_scenes.py. Their speech and noise are the folders of get_sounds.py
 
 [model]
-# 8 ms delay. The voice is judged by its clarity (ESTOI) and, in the waveform, against the dry voice (snr_weight)
-settings = ["model.type='tcn'", "stft.n_fft=128", "stft.hop=64", "twomic.target='clean'", "twomic.snr_weight=1.0"]
+# The goal is at most 8 ms of delay in total. A frame delays the sound by its own length, and computing it comes on
+# top: 120 samples are 7.5 ms, which leaves half a millisecond for that. The voice is judged by its clarity (ESTOI) and, in the waveform, against the dry voice (snr_weight)
+settings = ["model.type='tcn'", "stft.n_fft=120", "stft.hop=60", "twomic.target='clean'", "twomic.snr_weight=1.0"]
 
 [stage.1_white]
 scenes = 2000
-epochs = 5
+epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.rt60=[0,0]"] # no echoes: the target is the dry voice itself
 
 [stage.2_coloured]
 scenes = 1000
-epochs = 4
+epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.rt60=[0,0]"]
 
 [stage.3_steady]
 scenes = 2000
-epochs = 5
+epochs = 10
 recordings = ["scene.snr=[-8,20]"]
 
 [stage.4_all]
+on_hold = true # not trained yet: which part of a distinct sound is noise is still being settled
 scenes = 4000
-epochs = 6
+epochs = 10
 recordings = ["scene.snr=[-8,20]"]

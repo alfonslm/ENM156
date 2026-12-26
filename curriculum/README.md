@@ -1,6 +1,6 @@
 # Training from easy sounds to hard ones
 
-Trains one small model (`twomic/`'s TCN, 1.7 M weights, 8 ms delay, three microphones in
+Trains one small model (`twomic/`'s TCN, 1.8 M weights, 7.5 ms frames, three microphones in
 a 10.7 mm triangle) in stages, each from the model of the one before:
 
 | Stage | Voices | Noise |
@@ -9,6 +9,9 @@ a 10.7 mm triangle) in stages, each from the model of the one before:
 | `2_coloured` | the same | white, pink, brown |
 | `3_steady` | recorded, and as many made-up ones, in rooms | and recordings that are mostly noise |
 | `4_all` | the same | all noise, and in half the scenes a distinct sound to keep |
+
+Stage 4 is on hold until it is settled which part of a distinct sound, such as the
+splash of a falling kettle, counts as noise itself.
 
 Every stage has speech from 8 dB below the noise to 20 dB above it. In the
 first two the target is the dry voice that went in.
@@ -31,7 +34,7 @@ It measures steadiness only: a constant horn or siren counts as noise.
 ## Running
 
 ```bash
-.venv/bin/pip install piper-tts kokoro-onnx
+.venv/bin/pip install "piper-tts>=1.9" kokoro-onnx
 .venv/bin/python -m curriculum.run data/from_easy runs/from_easy --name triangle
 .venv/bin/python curriculum/tests/test_curriculum.py      # no dataset
 ```
@@ -53,6 +56,18 @@ of the older models at once, so both are scored on the same scenes.
   makes other sentences and noise.
 
 Any one-ear model can be scored: `python -m curriculum.score SOUNDS --model NAME=model.pt --records records/`.
+
+## Goals
+
+| | Goal | Measured by |
+|---|---|---|
+| noise | 20 dB of what is noise-like removed, in every test | `noise` |
+| delay | at most 8 ms in total | frame length plus computing time. The N-DNS challenge counts the same way: the STFT window, the encoder and decoder's computing time, and any lag of the network |
+
+`si_sdr` is there to compare with other models. These scenes aren't the N-DNS challenge's, so it
+can't be compared with published numbers.
+
+8 ms frames would be just over the limit, so `stages.toml` has 7.5 ms ones.
 
 ## Limits
 

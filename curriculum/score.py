@@ -21,6 +21,7 @@ are known apart, and the output is compared with them directly:
   event     the same for the distinct sound. 0 = kept, 20 = as good as gone
   clarity   ESTOI against the dry voice (scenes without a distinct sound)
   SNR       dB of the voice, and the distinct sound, over what differs from them
+  si_sdr    the same whatever the output's volume
   chirps    log ratio of the leftover noise's kurtosis to the noise's own (Uemura
             et al. 2008): how much of the leftover is short isolated tones,
             "musical noise". 0 = none, above about 0.5 clearly audible
@@ -65,7 +66,7 @@ LEVELS = (-3, 5, 15)
 STANDS_OUT = 6.0  # dB
 FRAME = 512
 FLOOR = 40.0  # dB; more than this counts as this
-SHOWN = {"noise": 1, "voice": 1, "event": 1, "clarity": 3, "snr": 1, "chirps": 2, "steady": 1}
+SHOWN = {"noise": 1, "voice": 1, "event": 1, "clarity": 3, "snr": 1, "si_sdr": 1, "chirps": 2, "steady": 1}
 
 
 def make_scenes(folder, count, cfg, seed):
@@ -96,6 +97,13 @@ def lowered(before, after):
     return float(np.clip(10 * np.log10((before + 1e-12) / (after + 1e-12)), -FLOOR, FLOOR))
 
 
+def si_sdr(target, out):
+    if not out.any():
+        return np.nan
+    same = (out @ target) / (target @ target) * target
+    return float(10 * np.log10((same @ same + 1e-12) / ((out - same) @ (out - same) + 1e-12)))
+
+
 def kurtosis(power):
     """Per frequency over time, the mean: 2 for the power of Gaussian noise, more with isolated peaks."""
     power = power / (power.mean(0) + 1e-20)
@@ -111,7 +119,7 @@ def score(heard, voice, event, out, sr):
     row = {"noise": lowered(pn[at_noise].sum(), (abs(o - v - e) ** 2)[at_noise].sum()),
            "voice": lowered(pv[at_voice].sum(), po[at_voice].sum()) if at_voice.any() else np.nan,
            "snr": float(10 * np.log10((target @ target) / ((out - target) @ (out - target) + 1e-9))),
-           "event": np.nan, "clarity": np.nan}
+           "si_sdr": si_sdr(target, out), "event": np.nan, "clarity": np.nan}
     if event.any():
         row["event"] = lowered(pe[at_event].sum(), po[at_event].sum()) if at_event.any() else np.nan
     else:
@@ -196,7 +204,9 @@ def write_record(args, name, path, results):
     record = {"model": name, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
               "scored": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "test": {"seed": args.seed, "scenes_per_cell": args.count, "set": args.set},
-              "columns": "see curriculum/score.py",
+              "goals": {"noise": 20},
+              "higher is better": ["noise", "clarity", "snr", "si_sdr", "steady"],
+              "closer to 0 is better": ["voice", "event", "chirps"],
               "without_model": without, "with_model": with_it, "improvement": better}
     (args.records / f"{name}.json").write_text(json.dumps(record, indent=1))
 

@@ -21,7 +21,7 @@ Sources, all from GitHub: made-up voices of Piper's LibriTTS-R model (300 of
 904, CC BY 4.0) and of Kokoro (54, Apache 2.0) reading old novels, MS-SNSD (speech and noise), ESC-50 (CC BY-NC 3.0, so models trained on
 stage 3 on are for non-commercial use). ESC-50's fifth part is for the test.
 
-  .venv/bin/pip install piper-tts kokoro-onnx
+  .venv/bin/pip install "piper-tts>=1.9" kokoro-onnx
   .venv/bin/python -m curriculum.get_sounds data/curriculum      # needs git, 9 GB while it runs
 """
 import argparse

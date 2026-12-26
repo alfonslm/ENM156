@@ -1,6 +1,6 @@
 """
 Trains a denoiser from easy sounds to hard ones: makes the sounds and the
-recordings, trains the stages of stages.toml one after the other, each from the
+recordings, trains the stages of stages.toml that aren't on hold one after the other, each from the
 model of the one before, and scores every stage's model against the untouched sound.
 
   RESULTS/voices.tar            the made-up voices, so they are made only once
@@ -103,7 +103,8 @@ def main():
     places = [[mm / 1000 for mm in p] if isinstance(p, list) else p / 1000 for p in json.loads(args.places)]
     mics = [int(m) for m in args.mics.split(",")] if args.mics else list(range(len(places)))
     plan = tomllib.loads((HERE / "stages.toml").read_text())
-    stages = direct(plan["stage"]) if args.direct else plan["stage"]
+    ready = {name: stage for name, stage in plan["stage"].items() if not stage.get("on_hold")}
+    stages = direct(ready) if args.direct else ready
 
     if args.quick:
         args.test_scenes = 1
@@ -132,6 +133,8 @@ def main():
             finish(command("curriculum.score", sounds, "--model", f"{args.name}_{name}={model}", "--records", out / "records",
                            "--count", args.test_scenes))
         before = model
+    for name in plan["stage"].keys() - ready.keys():
+        print(f"\n{name} is on hold (curriculum/stages.toml). Run this again once it isn't.")
 
 
 if __name__ == "__main__":
