@@ -19,12 +19,13 @@ import numpy as np
 from scipy.ndimage import find_objects, gaussian_filter, gaussian_filter1d, label, maximum_filter1d, median_filter, uniform_filter1d
 from scipy.signal import istft, stft
 
-VERSION = "8"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
+VERSION = "9"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
 FRAME, HOP = 0.032, 0.008  # s
 LASTING, WIDE = 0.2, 500.0  # s and Hz a tone and a stroke are looked for over
 EDGE = 0.3  # s mirrored before and after the sound: a hard start or stop would look like a stroke, and be kept
 MARGIN = 2.0  # how much more a point must look like one than like the other; higher = more counts as noise
-STEADY, STANDS_OUT = 0.6, 4.0  # s a tone must hold, and how much louder than its surroundings, to be cut out narrowly
+LONG = 8  # frames' lengths the frame for lasting tones has
+STEADY, STANDS_OUT = 1.0, 3.0  # s a tone must hold, and how much louder than its surroundings, to be cut out narrowly
 BESIDE = 0.5  # what is quieter than this times a steady tone close to it is the hiss beside it, not a tone
 LOW = 300.0  # Hz: below it a tone must look twice as much like one, or the rumble of traffic comes and goes with it
 SHORTEST, NARROWEST = 0.06, 600.0  # s a tone must last and Hz a stroke must fill, or it is a chirp
@@ -78,9 +79,10 @@ def hums(level, frames_per_second, near=1):
 def steady_tones(wav, sr):
     """The tones of wav that hold their frequency for long, such as a horn's, cut out narrowly.
 
-    Four times the frame tells a tone from the noise beside it four times as finely: less hiss is kept with it, and
+    A frame of 256 ms tells tones a few Hz apart from each other, such as two horns that beat against each other, and
+    a tone from the noise beside it: the beating stays as it was, less hiss is kept, and
     weaker tones, such as the low ones of a horn in traffic, stand out."""
-    n, hop = round(4 * FRAME * sr), round(2 * HOP * sr)
+    n, hop = round(LONG * FRAME * sr), round(LONG / 2 * HOP * sr)
     edge = min(round(EDGE * sr), len(wav) - 1)
     if len(wav) < STEADY * sr:
         return np.zeros_like(wav)
