@@ -108,6 +108,7 @@ def scene_maker(work, sounds, name, stage, places):
 
 def direct(stages):
     """The last stage alone, for as many steps as all of them take."""
+    stages = {name: stage for name, stage in stages.items() if not stage.get("leftovers")}
     name, last = list(stages.items())[-1]
     steps = sum(s["scenes"] * s["epochs"] for s in stages.values())
     return {name: {**last, "epochs": round(steps / last["scenes"])}}
@@ -150,7 +151,11 @@ def main():
         model = out / name / "model.pt"
         if name in left:
             for soon in left[left.index(name):][:2]:  # the next stage's are made while this one trains
+                if soon != name and stages[soon].get("leftovers"):
+                    continue  # its sounds depend on the model trained now
                 if soon not in making:
+                    if stages[soon].get("leftovers") and not (work / "scenes" / soon / "done").exists():
+                        finish(command("curriculum.leftovers", sounds, before, soon))
                     making[soon] = scene_maker(work, sounds, soon, stages[soon], places)
             if making[name]:
                 finish(making[name])

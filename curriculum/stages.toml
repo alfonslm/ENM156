@@ -25,3 +25,9 @@ recordings = ["scene.snr=[-8,20]"]
 scenes = 4000
 epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05"] # noise alone must become silence
+
+[stage.5_leftovers]
+leftovers = true # stage 4's sounds, and a third more noise like what stage 4's model leaves behind (leftovers.py)
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05"]

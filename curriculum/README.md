@@ -9,6 +9,7 @@ a 10.7 mm triangle) in stages, each from the model of the one before:
 | `2_coloured` | the same | white, pink, brown |
 | `3_steady` | recorded, and as many made-up ones, in rooms | and recordings that are mostly noise |
 | `4_all` | the same | all noise, and in half the scenes a distinct sound to keep |
+| `5_leftovers` | the same | the same, and a third more like what stage 4's model leaves behind, per frequency band (`leftovers.py`) |
 
 In one of 20 recordings of stage 4 nobody talks, and the target is silence (or the
 distinct sound alone). Of a distinct sound, such as a falling kettle, the splash

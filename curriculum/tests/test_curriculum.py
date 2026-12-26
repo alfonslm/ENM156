@@ -12,6 +12,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from curriculum.get_sounds import coloured, distinct, event, hum  # noqa: E402
+from curriculum.leftovers import EDGES, like  # noqa: E402
 from curriculum.noisiness import background_ratio, noisiness  # noqa: E402
 from curriculum.score import FLOOR, a_curve, kurtosis, score, spectrum  # noqa: E402
 from curriculum.split import split  # noqa: E402
@@ -93,6 +94,15 @@ def hum_is_noise():
     return split(horn, SR)[0].std() > 0.95 * horn.std()
 
 
+def leftovers_are_where_they_were():
+    """Noise made like leftovers in one band is mostly in that band."""
+    left = np.full(len(EDGES) - 1, 1e-4)
+    left[7] = 1.0  # 500 to 630 Hz
+    power = abs(np.fft.rfft(like(left, 4 * SR, np.random.default_rng(0)))) ** 2
+    f = np.fft.rfftfreq(4 * SR, 1 / SR)
+    return power[(f > 400) & (f < 800)].sum() > 0.9 * power.sum()
+
+
 def splash_is_noise_in_a_scene():
     cfg, pool = scene()
     ring, splash = clang(), 0.3 * rng.normal(size=SR)
@@ -141,7 +151,7 @@ def scores_make_sense():
 
 
 if __name__ == "__main__":
-    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks, leftovers_do_not_chirp, hum_is_noise,
+    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks, leftovers_do_not_chirp, hum_is_noise, leftovers_are_where_they_were,
               splash_is_noise_in_a_scene,
               target_holds_the_event, noise_alone_becomes_silence, scores_make_sense)
     results = {check.__name__: bool(check()) for check in checks}
