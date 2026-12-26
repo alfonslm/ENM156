@@ -94,6 +94,7 @@ def main():
     ap.add_argument("--direct", action="store_true")
     ap.add_argument("--only-sounds", action="store_true", help="Stop when the made-up voices are in RESULTS.")
     ap.add_argument("--test-scenes", type=int, default=25, help="Per kind of noise and level.")
+    ap.add_argument("--quick", action="store_true", help="A few recordings and rounds per stage, to see that all of it works.")
     ap.add_argument("--set", action="append", default=[], help="More settings of twomic.train.")
     args = ap.parse_args()
     work, results = args.work.resolve(), args.results.resolve()
@@ -103,6 +104,10 @@ def main():
     mics = [int(m) for m in args.mics.split(",")] if args.mics else list(range(len(places)))
     plan = tomllib.loads((HERE / "stages.toml").read_text())
     stages = direct(plan["stage"]) if args.direct else plan["stage"]
+
+    if args.quick:
+        args.test_scenes = 1
+        stages = {name: {**stage, "scenes": 40, "epochs": 2} for name, stage in stages.items()}
 
     sounds = make_sounds(work, results)
     if args.only_sounds:
