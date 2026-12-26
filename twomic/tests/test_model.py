@@ -22,7 +22,7 @@ from twomic.inputs import enhance, features, frame_by_frame, n_inputs, own_frame
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
-from twomic.train import Loss, WrongWords, batch_of, soft_snr, speech_and_pauses, swap_in_clean, with_target  # noqa: E402
+from twomic.train import Loss, WrongWords, batch_of, blend, soft_snr, speech_and_pauses, swap_in_clean, with_target  # noqa: E402
 
 SMALL = ["stft.n_fft=128", "stft.hop=32", "stft.long_factor=10", "tcn.channels=8", "tcn.dilations=[1, 2, 4]", "model.hidden=[16]"]
 CASES = [["model.type=mlp", "model.output=magnitude"], ["model.type=mlp", "model.output=mask", "stft.long_factor=0"],
@@ -137,6 +137,16 @@ def loss_prefers_the_target():
     ok &= abs(floored[0] + 20) < 0.1 and abs(floored[1]) < 0.1 and abs(floored[2] - floored[3]) < 0.5
     ok &= abs(soft_snr(speech + noise, speech, 60.0, speech, 20) - 10) < 0.1
     return bool(ok)
+
+
+def blended_start():
+    """Weights between those of two models, by the share given."""
+    cfg = settings(CASES[1])
+    model, fresh = make_model(cfg), make_model(cfg)
+    before = [p.detach().clone() for p in model.parameters()]
+    blend(model, fresh, 0.45)
+    return all(torch.allclose(now, 0.45 * old + 0.55 * new, atol=1e-6)
+               for now, old, new in zip(model.parameters(), before, fresh.parameters()))
 
 
 def speech_and_pauses_apart():
@@ -322,6 +332,7 @@ CHECKS = {
     "bands: hold the power and the direction": merged_bands_hold_the_power_and_the_direction,
     "training batches are pieces of the scenes": batches_are_pieces_of_scenes,
     "loss: lowest at the target, reaches the weights": loss_prefers_the_target,
+    "a start blended from two models": blended_start,
     "loss: speech and pauses apart, without ESTOI": speech_and_pauses_apart,
     "loss: saying something else costs most": wrong_words_cost_most,
     "target: compressed, de-essed, same level": target_is_a_mastered_voice,

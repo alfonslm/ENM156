@@ -139,6 +139,13 @@ def speech_and_pauses(est, target, n, speech_range, goal):
     return tuple((db * part).sum() / part.sum().clamp(min=1) for part in (speech, pause))
 
 
+@torch.no_grad()
+def blend(model, fresh, share):
+    """model's weights become share of its own and the rest of fresh's."""
+    for own, new in zip(model.parameters(), fresh.parameters(), strict=True):
+        own.lerp_(new, 1 - share)
+
+
 class WrongWords:
     """How badly speech fits what a trained recognizer hears in the target:
     -log probability of the target's letters, in their order, per letter. A
@@ -231,11 +238,15 @@ def train(cfg):
     print(f"Using device: {describe_device(device)}")
     if tr["init_from"]:
         bound, hum_filter = cfg["model"]["mask_bound"], cfg["twomic"]["hum_filter"]
+        share = cfg["twomic"]["init_share"]
         model, cfg = load_checkpoint(resolve_path(tr["init_from"]), cfg, device)
         cfg["twomic"]["hum_filter"] |= hum_filter  # a checkpoint from before the filter says no
         if bound != cfg["model"]["mask_bound"]:  # has no weights, so the model can go on with another one
             print(f"model.mask_bound: {cfg['model']['mask_bound']} until now, {bound} from here on")
             cfg["model"]["mask_bound"] = bound
+        if share < 1:
+            print(f"Starting from {share:.0%} of {tr['init_from']} and {1 - share:.0%} of fresh weights")
+            blend(model, make_model(cfg).to(device), share)
     else:
         model = make_model(cfg).to(device)
     print_config(cfg, ("twomic", "target", "scene", "stft", "model", "tcn", "train", "pesq"))
