@@ -227,7 +227,12 @@ def train(cfg):
     device = get_device(cfg)
     print(f"Using device: {describe_device(device)}")
     if tr["init_from"]:
+        bound, hum_filter = cfg["model"]["mask_bound"], cfg["twomic"]["hum_filter"]
         model, cfg = load_checkpoint(resolve_path(tr["init_from"]), cfg, device)
+        cfg["twomic"]["hum_filter"] |= hum_filter  # a checkpoint from before the filter says no
+        if bound != cfg["model"]["mask_bound"]:  # has no weights, so the model can go on with another one
+            print(f"model.mask_bound: {cfg['model']['mask_bound']} until now, {bound} from here on")
+            cfg["model"]["mask_bound"] = bound
     else:
         model = make_model(cfg).to(device)
     print_config(cfg, ("twomic", "target", "scene", "stft", "model", "tcn", "train", "pesq"))

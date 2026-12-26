@@ -14,6 +14,7 @@ from scipy.signal import fftconvolve
 
 from denoiser.make_mixtures import active_power
 
+from .body import bring_out
 from .gate import gate
 
 C = 343.0  # speed of sound, m/s
@@ -246,4 +247,6 @@ def scene_parts(speech, pool, cfg, rng, event=None):
     distinct = (wanted - voice)[0]
     if event is not None and s["voice_gate"]:
         distinct = gate(voice[0], distinct, sr, s["voice_gate"])
+    if event is not None and s["body_ratio"] != 1:
+        distinct = bring_out(distinct, sr, s["body_ratio"])
     return (heard * down).T, voice[0] * down, distinct * down, info

@@ -159,6 +159,7 @@ microphones:
 | `make_scenes.py` | writes scenes as parquet files, from WAV folders or VoiceBank-DEMAND |
 | `target.py` | the compressor and de-esser of the training target |
 | `hum.py` | takes steady tones out before the model hears the sound |
+| `body.py` | compresses a distinct sound in the target, so that its quiet body is heard (`scene.body_ratio`, off by default) |
 | `gate.py` | turns a distinct sound in the target down while the voice covers it (`scene.voice_gate`, off by default) |
 | `inputs.py` | what the model sees |
 | `model.py` | the project's MLP and TCN with a wider first layer, checkpoints |

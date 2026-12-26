@@ -60,6 +60,8 @@ event_level = [0, 10] # dB its loudest 0.1 s is above the voice or the noise, wh
 keep_events = true # a model should keep it; false: it counts as noise
 voice_gate = 0 # the model may drop a distinct sound while the voice is this many dB louder (twomic/gate.py): it is then
                # turned down in the target, and counts as noise. Higher closes less often; 0 = off, it is always kept
+body_ratio = 1.0 # above 1, a distinct sound is compressed in the target, after the gate: its quiet body comes up and its peaks
+                 # go down (twomic/body.py). dB in for every dB out. Needs model.mask_bound above 1 to be learnt
 speech_level = -24.0 # dBFS of the speech frames at microphone 0, VoiceBank's typical level
 self_noise_db = -69.0 # dBFS of each microphone's own hiss
 mic_gain_db = 1.0 # spread (standard deviation) of the other microphones' level error

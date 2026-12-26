@@ -45,10 +45,12 @@ epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
 training = ["twomic.hum_filter=true"] # twomic/hum.py takes steady hums out before the model
 
-[stage.8_gate] # a voice closes the gate on distinct sounds it covers. voice_gate = 8 dB is a first value that may change: a faint siren goes too while
-# someone talks. 0 switches it off. Distinct sounds are quieter here than before, or nothing would be covered
+[stage.8_gate] # a voice closes the gate on distinct sounds it covers; without a voice, or louder than it, they stay, and their
+# quiet body is brought out. voice_gate (dB, 0 = off) and body_ratio (1 = off) are first values that may change.
+# Distinct sounds are quieter here than before, or nothing would be covered. In 1 of 5 recordings nobody talks
+on_hold = true # until the sound of body_ratio is approved
 sounds = "7_hums"
 scenes = 4000
 epochs = 10
-recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[-15,15]", "scene.event_share=0.8", "scene.voice_gate=8"]
-training = ["twomic.hum_filter=true"]
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.2", "scene.event_level=[-15,15]", "scene.event_share=0.8", "scene.voice_gate=8", "scene.body_ratio=2"]
+training = ["twomic.hum_filter=true", "model.mask_bound=1.5"] # the second lets the model turn sound up
