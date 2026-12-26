@@ -35,6 +35,7 @@ REPO = HERE.parent
 TRIANGLE = "[0, [9.27, 5.35, 0], [9.27, -5.35, 0]]"  # 10.7 mm sides, upright along the head, the first one in front
 VOICES = ("1_white/speech", "test/speech_fresh")
 SAVE_EVERY = 180  # s
+EARLIER = 0.8  # what an hour of a stage counts against one of the stage after it, when training hours are compared
 
 
 def command(module, *args):
@@ -109,6 +110,14 @@ def scene_maker(work, sounds, name, stage, places):
                    *sets([f"scene.places={places}", *stage["recordings"]]))
 
 
+def hours(scenes):
+    """(real, counted) hours of recordings a model was trained on. scenes: how many per stage, the newest last. In the
+    second each stage counts EARLIER of the next one, since the first ones mostly make the later ones learn faster."""
+    seconds = tomllib.loads((REPO / "twomic" / "settings.toml").read_text())["scene"]["seconds"]
+    real = [count * seconds / 3600 for count in scenes]
+    return sum(real), sum(h * EARLIER ** age for age, h in enumerate(reversed(real)))
+
+
 def direct(stages):
     """The last stage alone, for as many steps as all of them take."""
     stages = {name: stage for name, stage in stages.items() if not stage.get("leftovers")}
@@ -169,10 +178,12 @@ def main():
                 f"scene.places={places}", "twomic.resume=true", f"train.init_from={before}",
                 f"train.epochs={stage['epochs']}", f"train.seed={args.seed}", *plan["model"]["settings"], *stage.get("training", ()),
                 *args.set])))
+        so_far = list(stages)[:list(stages).index(name) + 1]
+        trained = [f"{h:.2f}" for h in hours([stages[s]["scenes"] for s in so_far])]
         if not (out / "records" / f"{args.name}_{name}.json").exists():
             finish(command("curriculum.score", sounds, "--model", f"{args.name}_{name}={model}", "--records", out / "records",
                            "--samples", out / "samples",
-                           "--count", args.test_scenes))
+                           "--count", args.test_scenes, "--hours", *trained))
         before = model
     for name in plan["stage"].keys() - ready.keys():
         print(f"\n{name} is on hold (curriculum/stages.toml). Run this again once it isn't.")

@@ -168,6 +168,8 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--records", type=Path, help="Folder for a record per model.")
     ap.add_argument("--samples", type=Path, help="Folder for sounds dry, before and after, in a folder per model.")
+    ap.add_argument("--hours", type=float, nargs=2, metavar=("REAL", "COUNTED"), help="Hours of recordings the model was "
+                    "trained on, for the record: all of them, and with earlier stages counted less (run.py).")
     add_config_args(ap)
     args = ap.parse_args()
     cfg = load_settings(args.set)
@@ -231,9 +233,10 @@ def write_record(args, name, path, results):
     better = {kind: {level: {m: round(v - without[kind][level][m], 4) for m, v in scores.items() if m in without[kind][level]}
                      for level, scores in levels.items()} for kind, levels in with_it.items()}
     args.records.mkdir(parents=True, exist_ok=True)
+    trained = {"training_hours": dict(zip(("real", "counted"), args.hours))} if args.hours else {}
     record = {"model": name, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
               "scored": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "test": {"seed": args.seed, "scenes_per_cell": args.count, "set": args.set},
+              "test": {"seed": args.seed, "scenes_per_cell": args.count, "set": args.set}, **trained,
               "goals": {"noise": "at least 20"},
               "higher is better": ["noise", "noise_a", "clarity", "snr", "si_sdr", "steady"],
               "closer to 0 is better": ["voice", "event", "chirps"],

@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
+from curriculum.run import hours  # noqa: E402
 from curriculum.get_sounds import coloured, distinct, event, hum  # noqa: E402
 from curriculum.leftovers import EDGES, like  # noqa: E402
 from curriculum.noisiness import background_ratio, noisiness  # noqa: E402
@@ -150,10 +151,15 @@ def scores_make_sense():
             and silent["voice"] == FLOOR and abs(silent["snr"]) < 0.1)
 
 
+def earlier_hours_count_less():
+    real, counted = hours([900, 1800])  # 1 and 2 hours of 4 s scenes
+    return abs(real - 3) < 1e-9 and abs(counted - 2.8) < 1e-9
+
+
 if __name__ == "__main__":
     checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks, leftovers_do_not_chirp, hum_is_noise, leftovers_are_where_they_were,
               splash_is_noise_in_a_scene,
-              target_holds_the_event, noise_alone_becomes_silence, scores_make_sense)
+              target_holds_the_event, noise_alone_becomes_silence, scores_make_sense, earlier_hours_count_less)
     results = {check.__name__: bool(check()) for check in checks}
     for name, ok in results.items():
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
