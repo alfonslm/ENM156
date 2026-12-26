@@ -7,6 +7,7 @@ output stay as they are.
 """
 import copy
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -112,8 +113,9 @@ def describe(cfg):
         one = f"hears its own last frame, {one}"
     if len(own["mics"]) == 1:
         return f"one microphone: {one}"
-    at = [cfg["scene"]["places"][m] * 1000 for m in own["mics"]]
-    return f"{len(at)} microphones at {', '.join(f'{mm:g}' for mm in at)} mm, {one}"
+    places = [cfg["scene"]["places"][m] for m in own["mics"]]
+    at = ["/".join(f"{x * 1000:g}" for x in np.atleast_1d(p)) for p in places]
+    return f"{len(at)} microphones at {', '.join(at)} mm, {one}"
 
 
 def save_checkpoint(model, cfg, path, **info):
