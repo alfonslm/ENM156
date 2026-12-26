@@ -75,7 +75,7 @@ def make_sounds(work, results):
         if (sounds / "split.txt").exists() and (sounds / "split.txt").read_text() == VERSION:
             return sounds
         print("The split of distinct sounds has changed: cutting them anew", flush=True)
-        for name in ("4_all", "6_distinct"):
+        for name in ("4_all", "6_distinct", "7_hums"):
             shutil.rmtree(work / "scenes" / name, ignore_errors=True)
     saved = set()
     for path in sorted(kept.glob("*.tar")):
@@ -166,7 +166,8 @@ def main():
             finish(command("twomic.train", *sets([
                 f"twomic.scenes_dir={work / 'scenes' / name}", f"twomic.output_dir={out / name}", f"twomic.mics={mics}",
                 f"scene.places={places}", "twomic.resume=true", f"train.init_from={before}",
-                f"train.epochs={stage['epochs']}", f"train.seed={args.seed}", *plan["model"]["settings"], *args.set])))
+                f"train.epochs={stage['epochs']}", f"train.seed={args.seed}", *plan["model"]["settings"], *stage.get("training", ()),
+                *args.set])))
         if not (out / "records" / f"{args.name}_{name}.json").exists():
             finish(command("curriculum.score", sounds, "--model", f"{args.name}_{name}={model}", "--records", out / "records",
                            "--samples", out / "samples",

@@ -11,6 +11,7 @@ a 10.7 mm triangle) in stages, each from the model of the one before:
 | `4_all` | the same | all noise, and in half the scenes a distinct sound to keep |
 | `5_leftovers` | the same | the same, and a third more like what stage 4's model leaves behind, per frequency band (`leftovers.py`) |
 | `6_distinct` | the same | those of `4_all`, with distinct sounds louder and in 8 of 10 scenes |
+| `7_hums` | the same | the same, and more hums |
 
 In one of 20 recordings of stage 4 nobody talks, and the target is silence (or the
 distinct sound alone). Of a distinct sound, such as a falling kettle, the splash

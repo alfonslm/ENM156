@@ -9,6 +9,7 @@ folder of speech and one of noise for twomic/make_scenes.py:
   4_all      the same voices, all noise, and events: distinct sounds that are
              not noise and must stay audible. Two channels: the part to keep, and
              the noise-like part (split.py), which a model should remove
+  7_hums     the same as 4_all, and more made-up hums
   test       other voices, noise and events than any stage has, and speech_fresh:
              made-up voices no stage has, reading random lorem ipsum. No model
              can know that by heart
@@ -68,6 +69,7 @@ UNCLEAR_TO = 0.8  # noise up to this score is left out of the training if its ki
                   # both something to keep and something to remove
 EVENT_SECONDS = 2.5
 HUMS = 48  # made-up hums and buzzes
+MORE_HUMS = 200  # beside them in 7_hums
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 DOWNLOADS = {
     "kokoro-v1.0.onnx": KOKORO + "kokoro-v1.0.onnx",
@@ -313,6 +315,14 @@ def main():
         else:
             counts["event"] += 1
             write((test if is_test else everything) / "events", name, distinct(read(path)))
+    more_hums = out / "7_hums"
+    shutil.rmtree(more_hums, ignore_errors=True)
+    for part in ("speech", "noise", "events"):
+        for path in (everything / part).glob("*.wav"):
+            link(more_hums / part, path)
+    buzz = np.random.default_rng(4)
+    for n in range(MORE_HUMS):
+        write(more_hums / "noise", f"more_hum_{n:03d}", hum(60 * SR, buzz))
     (out / "split.txt").write_text(VERSION)
     (out / "noisiness.json").write_text(json.dumps({name: round(score, 3) for _, name, _, score, _, _ in scored}, indent=1))
     print(counts)

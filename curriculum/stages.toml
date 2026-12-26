@@ -1,5 +1,6 @@
 # The stages curriculum/run.py trains, from easy to hard. scenes: recordings of 4 s to make; epochs: rounds over
-# them; recordings: settings of twomic/make_scenes.py. Their speech and noise are the folders of get_sounds.py
+# them; recordings: settings of twomic/make_scenes.py; training: more settings of twomic/train.py. Their speech and
+# noise are the folders of get_sounds.py
 # with the same name, or the one in `sounds`
 
 [model]
@@ -38,3 +39,9 @@ sounds = "4_all" # with louder and more frequent distinct sounds, because a loss
 scenes = 4000
 epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
+
+[stage.7_hums] # stage 6's kind of recordings, with a hum in about 1 of 4
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
+training = ["twomic.hum_filter=true"] # twomic/hum.py takes steady hums out before the model
