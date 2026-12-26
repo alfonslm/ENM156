@@ -13,7 +13,7 @@ import numpy as np
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from curriculum.get_sounds import coloured, distinct, event  # noqa: E402
 from curriculum.noisiness import background_ratio, noisiness  # noqa: E402
-from curriculum.score import FLOOR, score  # noqa: E402
+from curriculum.score import FLOOR, kurtosis, score, spectrum  # noqa: E402
 from curriculum.split import split  # noqa: E402
 from twomic.scene import NoisePool, make_scene, scene_parts  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
@@ -76,6 +76,12 @@ def cuts_are_no_knocks():
     return max(part.std() for part in ends) < 0.2 and abs(split(knock, SR)[0][:40]).max() > 10
 
 
+def leftovers_do_not_chirp():
+    noise = rng.normal(size=4 * SR)
+    before, after = (kurtosis(abs(spectrum(wav)) ** 2) for wav in (noise, split(noise, SR)[0]))
+    return abs(np.log(after / before)) < 0.3
+
+
 def splash_is_noise_in_a_scene():
     cfg, pool = scene()
     ring, splash = clang(), 0.3 * rng.normal(size=SR)
@@ -116,7 +122,7 @@ def scores_make_sense():
 
 
 if __name__ == "__main__":
-    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks,
+    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks, leftovers_do_not_chirp,
               splash_is_noise_in_a_scene,
               target_holds_the_event, scores_make_sense)
     results = {check.__name__: bool(check()) for check in checks}
