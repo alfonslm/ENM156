@@ -102,15 +102,34 @@ class Stepper:
         return y.reshape(*x.shape[:-1], y.shape[-1])
 
 
+def late_size(cfg):
+    """How many numbers per frame the late network gives."""
+    own = cfg["twomic"]
+    return (2 * own["late_bins"]) ** 2 * own["late_taps"] if own["late_taps"] else pipeline.io_sizes(cfg)[1]
+
+
+def mixed(weights, spec, cfg):
+    """The late output of twomic.late_taps, (..., F, T): each low bin's real and
+    imaginary part is a weighted sum of all the low bins' in the last frames of
+    `spec`. The weights (..., T, late_size) are the network's."""
+    taps, bins = cfg["twomic"]["late_taps"], cfg["twomic"]["late_bins"]
+    low = to_frames(spec[..., :bins, :])  # (..., T, 2 bins)
+    past = torch.stack([F.pad(low, (0, 0, k, 0))[..., :low.shape[-2], :] for k in range(taps)], dim=-2).flatten(-2)
+    out = torch.einsum("...ti,...toi->...to", past, weights.unflatten(-1, (2 * bins, -1)))
+    return F.pad(from_frames(out), (0, 0, 0, spec.shape[-2] - bins))
+
+
 def add_late(pred, x, spec, cfg):
-    """model.TwoOutputs' masks -> the spectra (..., F, T) of both outputs, to be added. The late
-    mask was made from the frame twomic.late_frames ago and works on that
-    frame's spectrum, so adding them here is the same as playing the second
-    sound that much later. It isn't compressed: near silence, where the late
-    output starts, a compressed one would hardly learn."""
-    first, late = pred.chunk(2, dim=-1)
+    """model.TwoOutputs' output -> the spectra (..., F, T) of both outputs, to be added.
+    The late one was made from the frame twomic.late_frames ago and works on that
+    frame's spectrum (and with late_taps on those before it), so adding them here is the
+    same as playing the second sound that much later. It isn't compressed: near silence,
+    where the late output starts, a compressed one would hardly learn."""
+    first, late = pred.split([pipeline.io_sizes(cfg)[1], late_size(cfg)], dim=-1)
     shift = cfg["twomic"]["late_frames"]
     heard = F.pad(spec, (shift, 0))[..., :spec.shape[-1]]
+    if cfg["twomic"]["late_taps"]:
+        return pipeline.output_spec(first, x, spec, cfg), mixed(late, heard, cfg)
     mask = pipeline.bound_mask(late, cfg["model"]["mask_bound"])
     return pipeline.output_spec(first, x, spec, cfg), from_frames(mask) * heard
 

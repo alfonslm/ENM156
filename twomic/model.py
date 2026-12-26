@@ -14,7 +14,7 @@ import torch.nn as nn
 from denoiser import model as mono, pipeline
 from denoiser.config import MODEL_SECTIONS, merge
 
-from .inputs import n_inputs
+from .inputs import late_size, n_inputs
 
 
 def band_matrix(n_freq, bands, sr):
@@ -111,6 +111,9 @@ class TwoOutputs(nn.Module):
         late = copy.deepcopy(cfg)
         late["tcn"]["channels"] = own["late_channels"]
         self.late = with_inputs(n_inputs(cfg), late)
+        if own["late_taps"]:
+            self.late.out = nn.Conv1d(own["late_channels"], late_size(cfg), 1)
+            nn.init.zeros_(self.late.out.weight)
         nn.init.zeros_(self.late.out.bias)  # starts out nearly silent
 
     def forward(self, x):
@@ -141,6 +144,8 @@ def describe(cfg):
     if own["late_channels"]:
         ms = own["late_frames"] * cfg["stft"]["hop"] / cfg["data"]["sample_rate"] * 1000
         one += f"; plus a second output {ms:g} ms later, {own['late_channels']} channels"
+        if own["late_taps"]:
+            one += f", mixed from the last {own['late_taps']} frames' {own['late_bins']} lowest bins"
     if len(own["mics"]) == 1:
         return f"one microphone: {one}"
     places = [cfg["scene"]["places"][m] for m in own["mics"]]
@@ -151,7 +156,8 @@ def describe(cfg):
 def save_checkpoint(model, cfg, path, **info):
     """As the project's, plus the microphones and the scenes the model was trained for."""
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {
-        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target", "loop", "late_channels", "late_frames")},
+        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target", "loop", "late_channels", "late_frames", "late_taps",
+                                                "late_bins")},
         "data": {"sample_rate": cfg["data"]["sample_rate"]}}
     mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 
@@ -169,6 +175,7 @@ def load_checkpoint(path, cfg, device):
         raise SystemExit(f"{path} was trained at {trained_at} Hz, configured {cfg['data']['sample_rate']} Hz")
     stored["twomic"].setdefault("loop", False)  # saved before there was one
     stored["twomic"].setdefault("late_channels", 0)
+    stored["twomic"].setdefault("late_taps", 0)
     if isinstance(stored["twomic"]["mics"], int):  # saved when it was how many, with one spacing
         stored["twomic"]["mics"] = list(range(stored["twomic"]["mics"]))
         stored["scene"]["places"] = [0.0, stored["scene"].pop("spacing")]

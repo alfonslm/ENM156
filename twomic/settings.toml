@@ -13,6 +13,13 @@ loop_passes = 3 # training with loop: each batch goes through the model 1 to thi
 late_channels = 0 # above 0: a second network of this many channels hears the same sound, but its output plays later and
                   # is added to the first one's, for sound that can be predicted, such as low rumble. Needs model.type = "tcn"
 late_frames = 1 # how many hops later: 1 = 4 ms with hop = 64. 0 = at the same time, to compare with
+late_taps = 0 # 0: the late output is a mask on the one frame it was made from, which can't follow a tone slower than a
+              # frame. Above 0: every low frame it plays is mixed from this many past frames (all their bins up to
+              # late_bins, new weights each time), which can continue a low tone or rumble; 10 = 40 ms with hop = 64
+late_bins = 5 # with late_taps: how many of the lowest bins it uses and plays; 5 = up to 500 Hz with n_fft = 128
+late_reward = 0.0 # with late_channels: loss weight that makes the late output do the work below late_range. There the
+                  # untouched sound plus the late output alone should be the voice; above, the late output should be silent
+late_range = 200.0 # Hz
 target = "processed" # what the model is trained towards: "clean", the talker as recorded, or "processed", that
                      # voice made easier to follow (see [target])
 clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off

@@ -32,6 +32,8 @@ def main():
     f = np.fft.rfftfreq(FRAME, 1 / 16000)
     print(f"{'':38s}" + "".join(f"{r:>12s}" for r in RANGES))
     for kind, (folder, names) in {**KINDS, "voice alone": ("noise_coloured", ["white"])}.items():
+        if not (sounds / "test" / folder).exists():
+            continue
         noise = wav_noise(sounds / "test" / folder, 0, 16000)[0]
         noises = NoisePool({k: w for k, w in noise.items() if not names or k in names})
         talk, rng = endless_speech(wav_speech(sounds / "test" / "speech", 16000), 64000, 16000, random.Random(11), cfg), np.random.default_rng(11)

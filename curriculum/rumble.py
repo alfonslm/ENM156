@@ -31,9 +31,10 @@ from twomic.settings import load_settings
 
 from .score import si_sdr
 
-KINDS = {"rumble": ("noise_coloured", ["brown"]), "hum": ("noise_hum", None), "pink": ("noise_coloured", ["pink"]),
+KINDS = {"rumble": ("noise_coloured", ["brown"]), "hum": ("noise_hum", None), "hum at 50 Hz": ("noise_hum50", None), "pink": ("noise_coloured", ["pink"]),
          "white": ("noise_coloured", ["white"]), "real": ("noise_all", None)}  # real noises were in neither stage
-RANGES = {"50-100": (50, 100), "100-200": (100, 200), "200-600": (200, 600), "below 600": (50, 600), "above 600": (600, 8000)}
+# "noise_hum50" is left out if the folder isn't there
+RANGES = {"30-80": (30, 80), "50-100": (50, 100), "100-200": (100, 200), "200-600": (200, 600), "below 600": (50, 600), "above 600": (600, 8000)}
 FRAME = 2048  # 7.8 Hz per bin
 
 
@@ -84,6 +85,8 @@ def main():
     rows, jobs = {}, {}
     with ProcessPoolExecutor(3) as pool:
         for kind, (folder, names) in KINDS.items():
+            if not (args.sounds / "test" / folder).exists():
+                continue
             noise = wav_noise(args.sounds / "test" / folder, 0, sr)[0]
             noises = NoisePool({k: w for k, w in noise.items() if not names or k in names})
             talk, rng = endless_speech(speakers, length, sr, random.Random(11), cfg), np.random.default_rng(11)

@@ -23,11 +23,11 @@ from torch.nn.functional import ctc_loss
 from denoiser.config import (add_config_args, describe_device, get_device, log_output, print_config,
                              resolve_path)
 from denoiser.data import load_pairs, release_freed_memory
-from denoiser.features import analysis
+from denoiser.features import analysis, synthesis
 from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make_optimizer
 from denoiser.pipeline import loss_fn, target_frames
 
-from .inputs import run_model, sum_loss
+from .inputs import add_late, features, run_model, sum_loss
 from .model import CheckpointSaver, describe, load_checkpoint, make_model
 from .resume import Progress
 from .settings import load_settings
@@ -125,6 +125,23 @@ def speech_and_pauses(est, target, n, speech_range, goal):
     return tuple((db * part).sum() / part.sum().clamp(min=1) for part in (speech, pause))
 
 
+def below(wav, edge, sr):
+    """The part of a sound below `edge` Hz, fading out over the half octave above it, without a shift in time."""
+    n = 2 * wav.shape[-1]  # twice as long, so its end doesn't reach its start
+    octaves = torch.log2(torch.fft.rfftfreq(n, 1 / sr, device=wav.device).clamp(min=1) / edge)
+    return torch.fft.irfft(torch.fft.rfft(wav, n) * (1 - 2 * octaves).clamp(0, 1), n)[..., :wav.shape[-1]]
+
+
+def late_role(late, heard, target, edge, sr, goal):
+    """What twomic.late_reward pays for, both in dB and higher for better: the
+    SNR below `edge` if the late output alone worked on the untouched sound, and
+    how far the late output stays below the untouched sound above `edge` (up to 40)."""
+    low_late, low_heard = below(late, edge, sr), below(heard, edge, sr)
+    work = soft_snr(low_heard + low_late, below(target, edge, sr), goal).mean()
+    high, rest = ((a - b).pow(2).sum(-1) for a, b in ((late, low_late), (heard, low_heard)))
+    return work, -10 * torch.log10(high / (rest + 1e-8) + 1e-4).mean()
+
+
 class WrongWords:
     """How badly speech fits what a trained recognizer hears in the target:
     -log probability of the target's letters, in their order, per letter. A
@@ -159,6 +176,8 @@ class Loss:
         if not any(self.own[f"{term}_weight"] for term in ("clarity", "frame", "snr", "speech", "pause", "words")):
             raise SystemExit("twomic.clarity_weight, frame_weight, snr_weight, speech_weight, pause_weight and "
                              "words_weight are all 0: nothing to train on")
+        if self.own["late_reward"] and not self.own["late_channels"]:
+            raise SystemExit("twomic.late_reward needs a late output (twomic.late_channels)")
         if self.own["clarity_weight"]:
             from torch_stoi import NegSTOILoss
             self.estoi = NegSTOILoss(sample_rate=cfg["data"]["sample_rate"], extended=True).to(device)
@@ -166,8 +185,14 @@ class Loss:
             self.words = WrongWords(make_recognizer(cfg["data"]["sample_rate"]).to(device))
 
     def __call__(self, model, noisy, target):
-        est, pred, x = run_model(model, noisy, self.cfg)
-        stft, own = self.cfg["stft"], self.own
+        stft, own, late = self.cfg["stft"], self.own, None
+        if own["late_reward"]:
+            spec, x = features(noisy, self.cfg)
+            first, late = add_late(model(x), x, spec, self.cfg)
+            pred = first + late
+            est, late = (synthesis(part, stft, noisy.shape[-1]) for part in (pred, late))
+        else:
+            est, pred, x = run_model(model, noisy, self.cfg)
         goal = target_frames(analysis(target, stft["n_fft"], stft), self.cfg)
         terms = {"frames": sum_loss(pred, goal, self.cfg) if own["late_channels"] else loss_fn(pred, x, goal, self.cfg)}
         total = own["frame_weight"] * terms["frames"] / own["frame_scale"]
@@ -183,6 +208,11 @@ class Loss:
             for name, value in zip(("speech", "pause"), scores):
                 terms[name] = value
                 total = total + own[f"{name}_weight"] * (own["snr_goal"] - value) / own["snr_scale"]
+        if late is not None:
+            terms["late_low"], terms["late_high"] = late_role(late, noisy[:, 0], target, own["late_range"],
+                                                              self.cfg["data"]["sample_rate"], own["snr_goal"])
+            total = total + own["late_reward"] * ((own["snr_goal"] - terms["late_low"]) / own["snr_scale"]
+                                                  + (40 - terms["late_high"]) / 10)
         if self.words is not None:
             terms["words"] = self.words(est, target)
             total = total + own["words_weight"] * terms["words"] / own["words_scale"]
