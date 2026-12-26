@@ -14,7 +14,7 @@ folder of speech and one of noise for twomic/make_scenes.py:
              can know that by heart
 
 What counts as noise is measured (noisiness.py), not taken from a label:
-recordings that score up to EVENT_TO are events, and everything that can't
+recordings that score up to EVENT_TO, and the kinds in KEPT, are events, and everything that can't
 clearly be told apart from noise is noise, traffic included: the hearing aid's
 wet/dry mixer is there to bring it back. Other people talking is noise at any score.
 
@@ -60,6 +60,7 @@ aute irure in reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur
 proident sunt culpa qui officia deserunt mollit anim id est laborum""".split()
 TRAFFIC = {"engine", "train", "airplane", "helicopter", "car_horn", "Traffic", "Car", "Bus", "Metro", "Station"}
 PEOPLE = {"Babble", "Neighbor", "NeighborSpeaking", "AirportAnnouncement", "AirportAnnouncements"}
+KEPT = {"crying_baby"}  # never noise, however noisy the recording: what the split leaves of it is kept
 EVENT_SECONDS = 2.5
 HUMS = 48  # made-up hums and buzzes
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -282,7 +283,7 @@ def main():
         write(test / "noise_hum", f"hum_{n}", hum(60 * SR, np.random.default_rng([3, args.fresh_seed, n])))
     counts = {"noise": 0, "event": 0}
     for kind, name, is_test, score, path in scored:
-        if kind in PEOPLE or score > EVENT_TO:
+        if kind in PEOPLE or (score > EVENT_TO and kind not in KEPT):
             counts["noise"] += 1
             wav = read(path)
             if is_test and kind in TRAFFIC:
