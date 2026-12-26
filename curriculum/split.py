@@ -19,7 +19,7 @@ import numpy as np
 from scipy.ndimage import find_objects, gaussian_filter, gaussian_filter1d, label, maximum_filter1d, median_filter, uniform_filter1d
 from scipy.signal import istft, stft
 
-VERSION = "7"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
+VERSION = "8"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
 FRAME, HOP = 0.032, 0.008  # s
 LASTING, WIDE = 0.2, 500.0  # s and Hz a tone and a stroke are looked for over
 EDGE = 0.3  # s mirrored before and after the sound: a hard start or stop would look like a stroke, and be kept
@@ -28,6 +28,12 @@ STEADY, STANDS_OUT = 0.6, 4.0  # s a tone must hold, and how much louder than it
 BESIDE = 0.5  # what is quieter than this times a steady tone close to it is the hiss beside it, not a tone
 LOW = 300.0  # Hz: below it a tone must look twice as much like one, or the rumble of traffic comes and goes with it
 SHORTEST, NARROWEST = 0.06, 600.0  # s a tone must last and Hz a stroke must fill, or it is a chirp
+SURE = 2.0  # times as clearly a tone as it must be, or a short one is a piece of a weak one
+CHIRP, CHIRPS_FROM = 0.5, 800.0  # s a chirp lasts at most, and Hz from where on the limiter looks for them
+OVER, CLEAR, MADE = 3.0, 6.0, 4.0  # dB a chirp is above the wide band around it, at its loudest, and rises more than in
+                                    # the recording
+LOUD = 6.0  # dB below the loudest: what is louder than that is the sound itself
+TOGETHER, ALONE = 0.03, 3  # up to so many peaks that start within so many seconds can be chirps
 FLOOR, PURE = 20.0, 80.0  # dB the noise-like part is turned down, beside a sound to keep and where there is none: silence
 SOMETHING = (-20.0, -10.0)  # dB of the sound around a moment that is to be kept: none below the first, enough above the second
 AROUND = 0.3  # s, how far around a moment counts (standard deviation)
@@ -44,6 +50,19 @@ def without_spots(points, high, long):
     for i, (f, t) in enumerate(find_objects(groups), 1):
         if f.stop - f.start >= high and t.stop - t.start >= long:
             out[f, t] |= groups[f, t] == i
+    return out
+
+
+def without_faint(points, clearness, long):
+    """Without the groups of points shorter than `long` frames that never get as clear as SURE. A weak tone in noise
+    passes for one now and then, and those pieces of it would be chirps."""
+    groups, _ = label(points, np.ones((3, 3)))
+    out = points.copy()
+    for i, (f, t) in enumerate(find_objects(groups), 1):
+        if t.stop - t.start < long:
+            ours = groups[f, t] == i
+            if np.percentile(clearness[f, t][ours], 90) < SURE:
+                out[f, t] &= ~ours
     return out
 
 
@@ -79,6 +98,36 @@ def steady_tones(wav, sr):
     return np.pad(istft(spec * keep, sr, nperseg=n, noverlap=n - hop)[1], (0, n))[edge:edge + len(wav)]
 
 
+def limiter(before, after, hz, frames_per_second):
+    """Gains (frequencies, frames) that take the chirps out of `after`: like a compressor, they turn a narrow peak down
+    to the average of the wide band around it. Only a short peak that rises more than it does in `before` is a chirp:
+    a piece of a tone or of noise that the split let through for a moment. A tone that lasts, a sound that is as sudden
+    in the recording, and one that starts at many frequencies at once, such as a short honk, stay."""
+    def db(spec, size, axis):
+        return 10 * np.log10(np.maximum(uniform_filter1d(abs(spec) ** 2, size, axis=axis), 0) + 1e-12)
+
+    wide = db(after, round(2 * WIDE / hz) | 1, 0)
+    narrow, was = (uniform_filter1d(db(spec, 3, 0), 3, axis=1) for spec in (after, before))
+    over = narrow - wide
+    peaks, _ = label((over > OVER) & (np.arange(len(after)) * hz >= CHIRPS_FROM)[:, None], np.ones((3, 3)))
+    down, reach = np.zeros_like(over), round(0.06 * frames_per_second)
+    found = find_objects(peaks)
+    clear = [t.stop - t.start >= SHORTEST / 2 * frames_per_second and over[f, t].max() >= CLEAR for f, t in found]
+    loudest = np.percentile(narrow.max(0), 95)
+    starts = np.array([t.start for (_, t), is_clear in zip(found, clear) if is_clear])
+    for i, (f, t) in enumerate(found, 1):
+        if t.stop - t.start > CHIRP * frames_per_second or (f.stop - f.start) * hz > WIDE or not clear[i - 1]:
+            continue
+        if (abs(starts - t.start) <= TOGETHER * frames_per_second).sum() > ALONE:
+            continue
+        rows = np.arange(f.start, f.stop)
+        sides = max(t.start - reach, 0), min(t.stop + reach - 1, over.shape[1] - 1)
+        rise, rose = (level[rows, t].max(1).mean() - max(level[rows, side].mean() for side in sides) for level in (narrow, was))
+        if rise > rose + MADE and narrow[f, t].max() < loudest - LOUD:
+            down[f, t] = np.maximum(down[f, t], np.where(peaks[f, t] == i, over[f, t], 0))
+    return 10 ** (-gaussian_filter(maximum_filter1d(maximum_filter1d(down, 3, axis=0), 3, axis=1), 0.7) / 20)
+
+
 def split(wav, sr, margin=MARGIN):
     """(kept, noise-like part), which add up to wav."""
     n, hop = round(FRAME * sr), round(HOP * sr)
@@ -95,7 +144,8 @@ def split(wav, sr, margin=MARGIN):
     beside = maximum_filter1d(abs(tones), round(WIDE * n / sr) | 1, axis=0)
     low = np.where(np.arange(len(level)) * sr / n < LOW, 2, 1)[:, None]
     lasting = (tone > low * margin * stroke) & (abs(spec) > BESIDE * beside) & ~hums(level[:, inside], sr / hop)
-    keep = (without_spots(lasting & inside & heard, 1, round(SHORTEST * sr / hop))
+    lasting = without_faint(lasting & inside & heard, tone / (margin * stroke + 1e-12), round(CHIRP * sr / hop))
+    keep = (without_spots(lasting, 1, round(SHORTEST * sr / hop))
             | without_spots((stroke > margin * tone) & inside, round(NARROWEST * n / sr), 1)).astype(float)
     keep = np.maximum(keep, gaussian_filter(keep, 1))
     power = abs(spec) ** 2
@@ -105,6 +155,8 @@ def split(wav, sr, margin=MARGIN):
     something = np.clip((share - SOMETHING[0]) / (SOMETHING[1] - SOMETHING[0]), 0, 1)
     held = gaussian_filter1d(maximum_filter1d(something, 2 * round(HOLD * sr / hop) + 1), AROUND * sr / hop)
     floor = 10 ** ((held * (PURE - FLOOR) - PURE) / 20)
-    kept = istft(spec * (floor + (1 - floor) * keep * something) + tones * (floor + (1 - floor) * something), sr, nperseg=n, noverlap=n - hop)[1]
+    result = spec * (floor + (1 - floor) * keep * something) + tones * (floor + (1 - floor) * something)
+    result *= limiter(spec + tones, result, sr / n, sr / hop)
+    kept = istft(result, sr, nperseg=n, noverlap=n - hop)[1]
     kept = np.pad(kept, (0, n))[edge:edge + len(wav)]
     return kept.astype("float32"), (wav - kept).astype("float32")
