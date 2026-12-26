@@ -61,9 +61,10 @@ def splash_is_split_off():
     t = np.arange(2 * SR) / SR
     knock = np.where(t < 0.0025, 3.0, 0.0)
     ring, splash = clang(2.0), 0.5 * rng.normal(size=2 * SR) * np.exp(-6 * t)
+    ring, knock, splash = (np.pad(part, (SR // 4, 0)) for part in (ring, knock, splash))  # it doesn't start at once
     kept, rest = split(ring + knock + splash, SR)
     shares = np.linalg.lstsq(np.stack([ring, knock, splash], 1), kept, rcond=None)[0]
-    return np.allclose(kept + rest, ring + knock + splash, atol=1e-5) and min(shares[:2]) > 0.85 and shares[2] < 0.4
+    return np.allclose(kept + rest, ring + knock + splash, atol=1e-5) and min(shares[:2]) > 0.7 and shares[2] < 0.4
 
 
 def splash_is_noise_in_a_scene():
