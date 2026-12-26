@@ -12,7 +12,7 @@ a 10.7 mm triangle) in stages, each from the model of the one before:
 | `5_leftovers` | the same | the same, and a third more like what stage 4's model leaves behind, per frequency band (`leftovers.py`) |
 | `6_distinct` | the same | those of `4_all`, with distinct sounds louder and in 8 of 10 scenes |
 | `7_hums` | the same | the same, and more hums |
-| `8_gate` | the same | the same, with distinct sounds down to 15 dB below the voice. Where the voice is 8 dB louder they leave the target (`scene.voice_gate`, a first value that may change); the rest is compressed so that its body is heard (`scene.body_ratio`), and in 1 of 5 recordings nobody talks |
+| `8_gate` | the same | the same, with distinct sounds down to 15 dB below the voice. Where the voice is 8 dB louder they leave the target (`scene.voice_gate`, a first value that may change). In 1 of 5 recordings nobody talks, and a distinct sound is above the noise there. Bringing out a sound's body (`twomic/body.py`) comes after the model: as part of the target (`scene.body_ratio`) it made the model turn distinct sounds down 2 to 4 dB more |
 
 In one of 20 recordings of stage 4 nobody talks, and the target is silence (or the
 distinct sound alone). Of a distinct sound, such as a falling kettle, the splash
@@ -72,7 +72,7 @@ also saves a few scenes as separate `-dry.wav`, `-before.wav` and `-after.wav` f
 
 Each record also gives the hours of recordings behind the model (`training_hours`): `real` is all of them, `counted`
 is the newest stage's plus 80 % of all earlier ones', because those mostly make it learn faster, or
-45 % of those from before the target changed (stage 8's gate and compression, `target` in `stages.toml`). Rounds over the same
+45 % of those from before the target changed (stage 8's gate, `target` in `stages.toml`). Rounds over the same
 recordings aren't counted again.
 
 How loud a clip sounds is a separate report: `python -m curriculum.loudness before.wav after.wav` prints the plain dB,

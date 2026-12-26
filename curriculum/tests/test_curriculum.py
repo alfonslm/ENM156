@@ -137,6 +137,14 @@ def noise_alone_becomes_silence():
     return heard.any() and not target.any()
 
 
+def event_alone_is_above_the_noise():
+    cfg, pool = scene(noise_only_share=1.0, event_level_alone=[20, 20])
+    cfg["scene"]["snr"] = [15, 15]  # so the voice that would have been there is louder than the noise
+    heard, voice, distinct, _ = scene_parts(talk(), pool, cfg, np.random.default_rng(2), clang())
+    loudest = (distinct[:len(distinct) // 1600 * 1600].reshape(-1, 1600) ** 2).mean(1).max()
+    return not voice.any() and abs(10 * np.log10(loudest / ((heard[:, 0] - distinct) ** 2).mean()) - 20) < 1.5
+
+
 def scores_make_sense():
     cfg, pool = scene()
     heard, voice, distinct, _ = scene_parts(talk(), pool, cfg, np.random.default_rng(2), clang())
@@ -159,7 +167,7 @@ def earlier_hours_count_less():
 if __name__ == "__main__":
     checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks, leftovers_do_not_chirp, hum_is_noise, leftovers_are_where_they_were,
               splash_is_noise_in_a_scene,
-              target_holds_the_event, noise_alone_becomes_silence, scores_make_sense, earlier_hours_count_less)
+              target_holds_the_event, noise_alone_becomes_silence, event_alone_is_above_the_noise, scores_make_sense, earlier_hours_count_less)
     results = {check.__name__: bool(check()) for check in checks}
     for name, ok in results.items():
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")

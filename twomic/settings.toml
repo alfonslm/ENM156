@@ -23,6 +23,8 @@ snr_weight = 0.0 # loss weight of the output's SNR against the target, in the wa
                  # hardly see the phase, so with this off a model can sound clear and still have a low SNR
 snr_scale = 5.0 # its typical size, dB below snr_goal
 snr_goal = 30.0 # dB from where on a better SNR hardly counts
+snr_silence = 0 # dB; a target this far below the sound heard, or fainter, counts as this loud in the SNR. Without it a
+                # silent target asks for endlessly less output, and a few of them teach the model to go quiet. 0 = off
 speech_weight = 0.0 # loss weight of the SNR where the target speaks, the mean over its frames in dB, so quiet speech
                     # counts as much as loud; 0 = off. With snr_goal and snr_scale, like the next one
 pause_weight = 0.0 # loss weight of the noise left where the target is silent, in dB below its speech; 0 = off.
@@ -57,6 +59,8 @@ noise_only_share = 0.0 # share of the scenes where nobody talks: the target is s
 event_share = 0.5 # share of the scenes with a distinct sound in them, such as something falling, if make_scenes.py gets
                   # --events
 event_level = [0, 10] # dB its loudest 0.1 s is above the voice or the noise, whichever is louder
+event_level_alone = [] # the same where nobody talks, then above the noise; [] = event_level, above the noise or the voice
+                      # that would have been there
 keep_events = true # a model should keep it; false: it counts as noise
 voice_gate = 0 # the model may drop a distinct sound while the voice is this many dB louder (twomic/gate.py): it is then
                # turned down in the target, and counts as noise. Higher closes less often; 0 = off, it is always kept

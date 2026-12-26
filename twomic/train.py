@@ -106,10 +106,13 @@ def swap_in_clean(noisy, clean, share):
     return torch.where(swap[:, None, None], clean[:, None], noisy)
 
 
-def soft_snr(est, target, goal):
+def soft_snr(est, target, goal, heard=None, silence=0):
     """dB of the target over what differs from it, per clip; never above goal,
-    so clips that are nearly right don't outweigh the others."""
+    so clips that are nearly right don't outweigh the others. heard, silence:
+    a target `silence` dB below the sound heard, or fainter, counts as about that loud."""
     power = target.pow(2).sum(-1) + 1e-8
+    if silence:
+        power = power + 10 ** (-silence / 10) * heard.pow(2).sum(-1)
     return 10 * torch.log10(power / ((est - target).pow(2).sum(-1) + 10 ** (-goal / 10) * power))
 
 
@@ -185,7 +188,7 @@ class Loss:
             terms["estoi"] = -self.estoi(est, target).mean()
             total = total + own["clarity_weight"] * (1 - terms["estoi"]) / own["clarity_scale"]
         if own["snr_weight"]:
-            terms["snr"] = soft_snr(est, target, own["snr_goal"]).mean()
+            terms["snr"] = soft_snr(est, target, own["snr_goal"], noisy[:, 0], own["snr_silence"]).mean()
             total = total + own["snr_weight"] * (own["snr_goal"] - terms["snr"]) / own["snr_scale"]
         if own["speech_weight"] or own["pause_weight"]:
             scores = speech_and_pauses(est, target, round(own["speech_frame"] * self.cfg["data"]["sample_rate"]),

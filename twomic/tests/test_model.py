@@ -132,6 +132,10 @@ def loss_prefers_the_target():
                and all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters()))
     noise = speech.roll(1000) * 10 ** (-10 / 20)  # as loud as the speech, minus 10 dB
     ok &= abs(soft_snr(speech + noise, speech, 60.0) - 10) < 0.01 and abs(soft_snr(speech, speech, 30.0) - 30) < 0.01
+    quiet = torch.zeros_like(speech)  # with a floor, a silent target asks for a quiet output, not an endlessly quiet one
+    floored = [float(soft_snr(gain * speech, quiet, 30.0, speech, 20)) for gain in (1, 0.1, 1e-3, 0)]
+    ok &= abs(floored[0] + 20) < 0.1 and abs(floored[1]) < 0.1 and abs(floored[2] - floored[3]) < 0.5
+    ok &= abs(soft_snr(speech + noise, speech, 60.0, speech, 20) - 10) < 0.1
     return bool(ok)
 
 

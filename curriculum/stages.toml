@@ -46,12 +46,14 @@ epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
 training = ["twomic.hum_filter=true"] # twomic/hum.py takes steady hums out before the model
 
-[stage.8_gate] # a voice closes the gate on distinct sounds it covers; without a voice, or louder than it, they stay, and their
-# quiet body is brought out. voice_gate (dB, 0 = off) and body_ratio (1 = off) are first values that may change.
-# Distinct sounds are quieter here than before, or nothing would be covered. In 1 of 5 recordings nobody talks
+[stage.8_gate] # a voice closes the gate on distinct sounds it covers; without a voice, or louder than it, they stay.
+# voice_gate is in dB, 0 = off. Distinct sounds are quieter here than before, or nothing would be covered; without a voice, in
+# 1 of 5 recordings, they are above the noise. Their compression (twomic/body.py) comes after the model: trained towards it
+# (scene.body_ratio=2), the model turned them down 2 to 4 dB more. snr_silence keeps recordings with nothing to keep from
+# rewarding ever less sound
 sounds = "7_hums"
 target = 2
 scenes = 4000
 epochs = 10
-recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.2", "scene.event_level=[-15,15]", "scene.event_share=0.8", "scene.voice_gate=8", "scene.body_ratio=2"]
-training = ["twomic.hum_filter=true", "model.mask_bound=1.5"] # the second lets the model turn sound up
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.2", "scene.event_level=[-15,15]", "scene.event_level_alone=[5,25]", "scene.event_share=0.8", "scene.voice_gate=8"]
+training = ["twomic.hum_filter=true", "model.mask_bound=1.5", "twomic.snr_silence=20"] # the second lets the model turn sound up

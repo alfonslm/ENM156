@@ -228,13 +228,14 @@ def scene_parts(speech, pool, cfg, rng, event=None):
     snr = rng.uniform(*s["snr"])
     noise *= np.sqrt(active_power(voice[0], sr)) / rms(noise[0]) * 10 ** (-snr / 20)
 
-    wanted = voice
+    wanted, alone = voice, bool(s["noise_only_share"]) and rng.random() < s["noise_only_share"]
     if event is not None:
-        louder = max(active_power(voice[0], sr), (noise[0] ** 2).mean())
-        kept, splash = add_event(event, louder * 10 ** (rng.uniform(*s["event_level"]) / 10), room, mics, rt60, sr,
-                                 length, rng)
+        louder, levels = max(active_power(voice[0], sr), (noise[0] ** 2).mean()), s["event_level"]
+        if alone and s["event_level_alone"]:
+            louder, levels = (noise[0] ** 2).mean(), s["event_level_alone"]
+        kept, splash = add_event(event, louder * 10 ** (rng.uniform(*levels) / 10), room, mics, rt60, sr, length, rng)
         wanted, noise = voice + kept, noise + splash
-    if s["noise_only_share"] and rng.random() < s["noise_only_share"]:
+    if alone:
         wanted, voice = wanted - voice, np.zeros_like(voice)
     heard, gains_db = wanted + noise, []
     for other in range(1, len(heard)):
