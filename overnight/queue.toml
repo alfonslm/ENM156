@@ -1,7 +1,8 @@
 # What the overnight worker trains, from top to bottom. A model that is in the results folder already is skipped, so
 # finished jobs can stay in the list. A name must be new for new settings: it is the model's folder on Google Drive.
 #
-# Each [[job]]: name; recordings, one of those below, which also says who trains it; settings, as after --set.
+# Each [[job]]: name; recordings, one of those below, which also says who trains it; settings, as after --set;
+# on_hold = true keeps it here without training it.
 
 # --- The simulated recordings: the arguments of <trainer>/make_scenes.py. Made anew in each Colab session (the same
 # arguments give the same recordings). The first 4000 of the 8000 are the ones the two Colab notebooks make: jobs with
@@ -22,12 +23,14 @@ arguments = ["--count", "8000", "--val-count", "100"]
 # --- Bigger: 1024 channels, about 25 M weights, for the best one-ear and the 2+2 stereo setup. Twice the recordings,
 # since so many weights learn a few by heart; a lower lr and a limit on the gradient, since they go astray more easily.
 [[job]]
+on_hold = true # until the owner says go: the targets are being settled first
 name = "tcn_3mic_behind_8ms_1024"
 recordings = "twomic_8000"
 settings = ["model.type='tcn'", "twomic.mics=[0,2,3]", "stft.n_fft=128", "stft.hop=64", "tcn.channels=1024",
             "train.epochs=20", "train.lr=0.0005", "train.grad_clip=5.0"]
 
 [[job]]
+on_hold = true # likewise
 name = "stereo_4mics_8ms_1024"
 recordings = "stereo_8000"
 settings = ["stereo.mics=[0,1]", "model.type='tcn'", "model.mask_bound=1.5", "stft.long_factor=0", "stft.n_fft=128",
