@@ -211,7 +211,7 @@ def write_record(args, name, path, results):
     record = {"model": name, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
               "scored": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "test": {"seed": args.seed, "scenes_per_cell": args.count, "set": args.set},
-              "goals": {"noise": 20},
+              "goals": {"noise": "at least 20"},
               "higher is better": ["noise", "clarity", "snr", "si_sdr", "steady"],
               "closer to 0 is better": ["voice", "event", "chirps"],
               "without_model": without, "with_model": with_it, "improvement": better}

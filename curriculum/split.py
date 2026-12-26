@@ -9,10 +9,11 @@ and Disch 2014).
 Short, narrow spots of noise can pass for a tone or a stroke, and are heard as
 chirps once the noise around them is gone. So a tone must last and a stroke must
 be wide to count, what is kept has soft edges, and the noise-like part is turned
-down by FLOOR instead of removed, which hides what is left of the chirps.
+down instead of removed, which hides what is left of the chirps: by FLOOR where
+there is something to keep, and down to PURE where there is only noise.
 """
 import numpy as np
-from scipy.ndimage import find_objects, gaussian_filter, label, median_filter
+from scipy.ndimage import find_objects, gaussian_filter, gaussian_filter1d, label, median_filter
 from scipy.signal import istft, stft
 
 FRAME, HOP = 0.032, 0.008  # s
@@ -20,7 +21,9 @@ LASTING, WIDE = 0.2, 500.0  # s and Hz a tone and a stroke are looked for over
 EDGE = 0.3  # s mirrored before and after the sound: a hard start or stop would look like a stroke, and be kept
 MARGIN = 2.0  # how much more a point must look like one than like the other; higher = more counts as noise
 SHORTEST, NARROWEST = 0.06, 600.0  # s a tone must last and Hz a stroke must fill, or it is a chirp
-FLOOR = 20.0  # dB the noise-like part is turned down
+FLOOR, PURE = 20.0, 45.0  # dB the noise-like part is turned down, beside a sound to keep and where there is none
+SOMETHING = (-20.0, -10.0)  # dB of the sound around a moment that is to be kept: none below the first, enough above the second
+AROUND = 0.3  # s, how far around a moment counts (standard deviation)
 
 
 def without_spots(points, high, long):
@@ -42,10 +45,16 @@ def split(wav, sr, margin=MARGIN):
     level = abs(spec)
     tone = median_filter(level, (1, round(LASTING * sr / hop) | 1), mode="nearest")
     stroke = median_filter(level, (round(WIDE * n / sr) | 1, 1), mode="nearest")
-    keep = (without_spots(tone > margin * stroke, 1, round(SHORTEST * sr / hop))
-            | without_spots(stroke > margin * tone, round(NARROWEST * n / sr), 1)).astype(float)
+    inside = np.zeros(level.shape[1], bool)  # what is mirrored would make a spot at the end twice as long
+    inside[edge // hop:(edge + len(wav)) // hop + 1] = True
+    keep = (without_spots((tone > margin * stroke) & inside, 1, round(SHORTEST * sr / hop))
+            | without_spots((stroke > margin * tone) & inside, round(NARROWEST * n / sr), 1)).astype(float)
     keep = np.maximum(keep, gaussian_filter(keep, 1))
-    floor = 10 ** (-FLOOR / 20)
-    kept = istft(spec * (floor + (1 - floor) * keep), sr, nperseg=n, noverlap=n - hop)[1]
+    power = level ** 2
+    near = [gaussian_filter1d(p.sum(0), AROUND * sr / hop) for p in (power * keep ** 2, power)]
+    share = 10 * np.log10((near[0] + 1e-20) / (near[1] + 1e-12))
+    something = np.clip((share - SOMETHING[0]) / (SOMETHING[1] - SOMETHING[0]), 0, 1)
+    floor = 10 ** ((something * (PURE - FLOOR) - PURE) / 20)
+    kept = istft(spec * (floor + (1 - floor) * keep * something), sr, nperseg=n, noverlap=n - hop)[1]
     kept = np.pad(kept, (0, n))[edge:edge + len(wav)]
     return kept.astype("float32"), (wav - kept).astype("float32")

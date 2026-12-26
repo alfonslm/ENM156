@@ -79,7 +79,7 @@ def cuts_are_no_knocks():
 def leftovers_do_not_chirp():
     noise = rng.normal(size=4 * SR)
     before, after = (kurtosis(abs(spectrum(wav)) ** 2) for wav in (noise, split(noise, SR)[0]))
-    return abs(np.log(after / before)) < 0.3
+    return abs(np.log(after / before)) < 0.3 and split(noise, SR)[0].std() < 0.01 * noise.std()
 
 
 def splash_is_noise_in_a_scene():
