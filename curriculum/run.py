@@ -3,7 +3,7 @@ Trains a denoiser from easy sounds to hard ones: makes the sounds and the
 recordings, trains the stages of stages.toml that aren't on hold one after the other, each from the
 model of the one before, and scores every stage's model against the untouched sound.
 
-  RESULTS/voices.tar            the made-up voices, so they are made only once
+  RESULTS/voices/               the made-up voices, saved every few minutes, so they are made only once
   RESULTS/NAME/STAGE/model.pt   the model after a stage; resume.pt while it trains
   RESULTS/NAME/records/         a record per stage (score.py)
 
@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -30,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 TRIANGLE = "[0, [9.27, 5.35, 0], [9.27, -5.35, 0]]"  # 10.7 mm sides, upright along the head, the first one in front
 VOICES = ("1_white/speech", "test/speech_fresh")
+SAVE_EVERY = 180  # s
 
 
 def command(module, *args):
@@ -46,20 +48,43 @@ def sets(settings):
     return [part for s in settings for part in ("--set", s)]
 
 
+def keep_voices(sounds, kept, saved):
+    """Puts the voices made since the last time in a tar file of their own, so little is lost in a cut."""
+    before = time.time() - 5  # younger files may be half written
+    new = [path for folder in VOICES for path in sorted((sounds / folder).glob("*.wav"))
+           if path not in saved and path.stat().st_mtime < before]
+    if not new:
+        return
+    kept.mkdir(exist_ok=True)
+    number = len(list(kept.glob("*.tar")))
+    part = kept / f"{number:03d}.part"
+    with tarfile.open(part, "w") as tar:
+        for path in new:
+            tar.add(path, path.relative_to(sounds))
+    part.rename(part.with_suffix(".tar"))
+    saved.update(new)
+    print(f"  saved {len(saved)} voice recordings", flush=True)
+
+
 def make_sounds(work, results):
-    sounds, kept = work / "sounds", results / "voices.tar"
+    sounds, kept = work / "sounds", results / "voices"
     if (sounds / "noisiness.json").exists():
         return sounds
-    if kept.exists():
-        with tarfile.open(kept) as tar:
+    saved = set()
+    for path in sorted(kept.glob("*.tar")):
+        with tarfile.open(path) as tar:
+            saved.update(sounds / name for name in tar.getnames())
             tar.extractall(sounds, filter="data")
-    finish(command("curriculum.get_sounds", sounds))
-    if not kept.exists():
-        part = kept.with_suffix(".part")
-        with tarfile.open(part, "w") as tar:
-            for folder in VOICES:
-                tar.add(sounds / folder, folder)
-        part.rename(kept)
+    print(f"{len(saved)} voice recordings are there from before", flush=True)
+    making = command("curriculum.get_sounds", sounds)
+    while making.poll() is None:
+        try:
+            making.wait(SAVE_EVERY)
+        except subprocess.TimeoutExpired:
+            keep_voices(sounds, kept, saved)
+    finish(making)
+    time.sleep(6)
+    keep_voices(sounds, kept, saved)
     return sounds
 
 

@@ -28,12 +28,14 @@ stage 3 on are for non-commercial use). ESC-50's fifth part is for the test.
 import argparse
 import csv
 import json
+import os
 import random
 import re
 import subprocess
 import tarfile
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
+from functools import cache
 from pathlib import Path
 from urllib.request import urlretrieve
 
@@ -126,28 +128,47 @@ def sentences(raw):
     return out
 
 
+@cache  # loading a voice model takes as long as several sentences
+def piper(raw):
+    import onnxruntime
+    from piper_tts import PiperVoice
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 1  # one process per core is faster than many threads
+    voice = PiperVoice.load(raw / VOICE / "en_US-libritts_r-medium.onnx")
+    voice.session = onnxruntime.InferenceSession(str(raw / VOICE / "en_US-libritts_r-medium.onnx"), options,
+                                                 providers=["CPUExecutionProvider"])
+    return voice
+
+
 def speak(job):
     """One made-up voice's utterances. Its files sort before the recorded voices'."""
     raw, folder, voice, texts = job
     if (folder / f"a{voice:03d}_{len(texts) - 1}.wav").exists():
         return
-    from piper_tts import PiperVoice, SynthesisConfig
-    model = PiperVoice.load(raw / VOICE / "en_US-libritts_r-medium.onnx")
+    from piper_tts import SynthesisConfig
+    model = piper(raw)
     for n, text in enumerate(texts):
         parts = [(c.audio_float_array, c.sample_rate) for c in model.synthesize(text, SynthesisConfig(speaker_id=voice))]
         write(folder, f"a{voice:03d}_{n}", resample_poly(np.concatenate([p for p, _ in parts]), SR, parts[0][1]) * 0.9)
 
 
-def speak_kokoro(job):
-    """The same with Kokoro, for some of its voices. All read English, some with an accent."""
-    raw, folder, voices, texts = job
+@cache
+def kokoro(raw):
+    import onnxruntime
     from kokoro_onnx import Kokoro
-    model = None
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 1
+    session = onnxruntime.InferenceSession(str(raw / "kokoro-v1.0.onnx"), options, providers=["CPUExecutionProvider"])
+    return Kokoro.from_session(session, str(raw / "voices-v1.0.bin"))
+
+
+def speak_kokoro(job):
+    """The same with Kokoro, for one of its voices. All read English, some with an accent."""
+    raw, folder, voices, texts = job
     for number, name in voices:
         for n in range(KOKORO_SENTENCES):
             if not (folder / f"b{number:03d}_{n}.wav").exists():
-                model = model or Kokoro(str(raw / "kokoro-v1.0.onnx"), str(raw / "voices-v1.0.bin"))
-                wav, sr = model.create(texts[number * KOKORO_SENTENCES + n], voice=name, lang="en-us")
+                wav, sr = kokoro(raw).create(texts[number * KOKORO_SENTENCES + n], voice=name, lang="en-us")
                 write(folder, f"b{number:03d}_{n}", resample_poly(wav, SR, sr) * 0.9)
 
 
@@ -186,7 +207,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out_dir")
     ap.add_argument("--raw", help="Where the downloads go; default OUT_DIR/raw.")
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=os.cpu_count())
     ap.add_argument("--fresh-seed", type=int, default=0, help="Another number: other lorem ipsum, voices and noise in "
                     "the test, after removing test/speech_fresh.")
     args = ap.parse_args()
@@ -202,7 +223,7 @@ def main():
         list(pool.map(speak, [(raw, easy / "speech", v, texts[i::TTS_VOICES]) for i, v in enumerate(voices)]))
         names = list(enumerate(sorted(np.load(raw / "voices-v1.0.bin").files)))
         more = rng.sample(sentences(raw), len(names) * KOKORO_SENTENCES)
-        list(pool.map(speak_kokoro, [(raw, easy / "speech", names[i::2], more) for i in range(2)]))
+        list(pool.map(speak_kokoro, [(raw, easy / "speech", [voice], more) for voice in names]))
         fresh = random.Random(f"fresh {args.fresh_seed}")
         readers = fresh.sample(sorted(set(range(904)) - set(voices)), FRESH_VOICES)
         list(pool.map(speak, [(raw, test / "speech_fresh", v, [" ".join(fresh.choices(LOREM, k=14)).capitalize() + "."
