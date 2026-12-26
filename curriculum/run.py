@@ -75,7 +75,8 @@ def make_sounds(work, results):
         if (sounds / "split.txt").exists() and (sounds / "split.txt").read_text() == VERSION:
             return sounds
         print("The split of distinct sounds has changed: cutting them anew", flush=True)
-        shutil.rmtree(work / "scenes" / "4_all", ignore_errors=True)
+        for name in ("4_all", "6_distinct"):
+            shutil.rmtree(work / "scenes" / name, ignore_errors=True)
     saved = set()
     for path in sorted(kept.glob("*.tar")):
         with tarfile.open(path) as tar:
@@ -100,9 +101,10 @@ def scene_maker(work, sounds, name, stage, places):
     if (folder / "done").exists():
         return None
     shutil.rmtree(folder, ignore_errors=True)
-    events = ("--events", sounds / name / "events") if (sounds / name / "events").exists() else ()
+    like = stage.get("sounds", name)
+    events = ("--events", sounds / like / "events") if (sounds / like / "events").exists() else ()
     return command("twomic.make_scenes", folder, "train", "--count", stage["scenes"], "--val-count", 100,
-                   "--speech", sounds / name / "speech", "--noise", sounds / name / "noise", *events,
+                   "--speech", sounds / like / "speech", "--noise", sounds / like / "noise", *events,
                    *sets([f"scene.places={places}", *stage["recordings"]]))
 
 

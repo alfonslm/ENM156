@@ -10,6 +10,7 @@ a 10.7 mm triangle) in stages, each from the model of the one before:
 | `3_steady` | recorded, and as many made-up ones, in rooms | and recordings that are mostly noise |
 | `4_all` | the same | all noise, and in half the scenes a distinct sound to keep |
 | `5_leftovers` | the same | the same, and a third more like what stage 4's model leaves behind, per frequency band (`leftovers.py`) |
+| `6_distinct` | the same | those of `4_all`, with distinct sounds louder and in 8 of 10 scenes |
 
 In one of 20 recordings of stage 4 nobody talks, and the target is silence (or the
 distinct sound alone). Of a distinct sound, such as a falling kettle, the splash
@@ -28,11 +29,15 @@ dog, ...) in 93 % of all pairs. The middle values are 1.00 for a vacuum cleaner,
 an engine, 0.18 for a knock, 0.05 for breaking glass and 0.00 for opening a can.
 
 - At most 0.3: a distinct sound. It is part of the target, so the model learns to keep it.
+- Crying babies, sirens, alarms and car horns are kept at any score, unless the split
+  leaves almost nothing of them.
 - Everything else is noise and is turned down, traffic included. What can't be
   told apart from noise is the wearer's to bring back, with the wet/dry mixer.
 - Other people talking is noise at any score.
 
-It measures steadiness only: a constant horn or siren counts as noise.
+It measures steadiness only. A kind such as a dog has recordings on both sides of 0.3, so
+the training would have to keep one bark and remove the next. Recordings up to 0.8 of a kind that
+also has distinct sounds are therefore left out of the training's noise, but not of the test's.
 
 ## Running
 

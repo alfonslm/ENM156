@@ -19,7 +19,7 @@ import numpy as np
 from scipy.ndimage import find_objects, gaussian_filter, gaussian_filter1d, label, maximum_filter1d, median_filter, uniform_filter1d
 from scipy.signal import istft, stft
 
-VERSION = "5"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
+VERSION = "6"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
 FRAME, HOP = 0.032, 0.008  # s
 LASTING, WIDE = 0.2, 500.0  # s and Hz a tone and a stroke are looked for over
 EDGE = 0.3  # s mirrored before and after the sound: a hard start or stop would look like a stroke, and be kept

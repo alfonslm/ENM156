@@ -14,8 +14,8 @@ folder of speech and one of noise for twomic/make_scenes.py:
              can know that by heart
 
 What counts as noise is measured (noisiness.py), not taken from a label:
-recordings that score up to EVENT_TO, and the kinds in KEPT, are events, and everything that can't
-clearly be told apart from noise is noise, traffic included: the hearing aid's
+recordings that score up to EVENT_TO, and the kinds in KEPT, are events, and
+everything that can't clearly be told apart from noise is noise, traffic included: the hearing aid's
 wet/dry mixer is there to bring it back. Other people talking is noise at any score.
 
 Sources, all from GitHub: made-up voices of Piper's LibriTTS-R model (300 of
@@ -30,6 +30,7 @@ import csv
 import json
 import os
 import random
+import shutil
 import re
 import subprocess
 import tarfile
@@ -60,7 +61,10 @@ aute irure in reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur
 proident sunt culpa qui officia deserunt mollit anim id est laborum""".split()
 TRAFFIC = {"engine", "train", "airplane", "helicopter", "car_horn", "Traffic", "Car", "Bus", "Metro", "Station"}
 PEOPLE = {"Babble", "Neighbor", "NeighborSpeaking", "AirportAnnouncement", "AirportAnnouncements"}
-KEPT = {"crying_baby"}  # never noise, however noisy the recording: what the split leaves of it is kept
+KEPT = {"crying_baby", "siren", "clock_alarm", "car_horn"}  # no noise, however steady: what the split leaves of them is
+KEPT_FROM = -15.0  # kept, unless it is less than this many dB of the recording
+UNCLEAR_TO = 0.8  # noise up to this score is left out of the training if its kind has events as well: a bark can't be
+                  # both something to keep and something to remove
 EVENT_SECONDS = 2.5
 HUMS = 48  # made-up hums and buzzes
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -215,10 +219,18 @@ def distinct(wav):
     return event(wav, np.stack(split(wav, SR), 1))  # split first, so that where it is cut doesn't look like a knock
 
 
+def left_by_split(wav):
+    """dB of a recording that split() keeps."""
+    return 10 * np.log10((np.square(split(wav, SR)[0]).sum() + 1e-12) / (np.square(wav).sum() + 1e-12))
+
+
 def judged(job):
-    """(kind, name, is test, score, path) of a noise recording."""
+    """(kind, name, is test, score, path, is an event) of a noise recording."""
     kind, name, test, path = job
-    return kind, name, test, noisiness(read(path), SR), path
+    wav = read(path)
+    score = noisiness(wav, SR)
+    is_event = kind not in PEOPLE and (score <= EVENT_TO or (kind in KEPT and left_by_split(wav) > KEPT_FROM))
+    return kind, name, test, score, path, is_event
 
 
 def noise_recordings(raw):
@@ -268,6 +280,8 @@ def main():
     for path in (raw / "MS-SNSD" / "clean_test").glob("*.wav"):
         link(test / "speech", path)
 
+    for folder in (everything / "noise", everything / "events", test / "noise_all", test / "noise_traffic", test / "events"):
+        shutil.rmtree(folder, ignore_errors=True)  # an older version may have sorted them differently
     hiss = np.random.default_rng(0)
     for slope, name in enumerate(("white", "pink", "brown")):
         for n in range(4):
@@ -281,9 +295,13 @@ def main():
             write(folder / "noise", f"hum_{n:02d}", wav)
     for n in range(8):
         write(test / "noise_hum", f"hum_{n}", hum(60 * SR, np.random.default_rng([3, args.fresh_seed, n])))
-    counts = {"noise": 0, "event": 0}
-    for kind, name, is_test, score, path in scored:
-        if kind in PEOPLE or (score > EVENT_TO and kind not in KEPT):
+    counts = {"noise": 0, "event": 0, "left out": 0}
+    with_events = {kind for kind, _, _, _, _, is_event in scored if is_event}
+    for kind, name, is_test, score, path, is_event in scored:
+        if not is_event:
+            if not is_test and kind in with_events and score < UNCLEAR_TO:
+                counts["left out"] += 1
+                continue
             counts["noise"] += 1
             wav = read(path)
             if is_test and kind in TRAFFIC:
@@ -295,7 +313,7 @@ def main():
             counts["event"] += 1
             write((test if is_test else everything) / "events", name, distinct(read(path)))
     (out / "split.txt").write_text(VERSION)
-    (out / "noisiness.json").write_text(json.dumps({name: round(score, 3) for _, name, _, score, _ in scored}, indent=1))
+    (out / "noisiness.json").write_text(json.dumps({name: round(score, 3) for _, name, _, score, _, _ in scored}, indent=1))
     print(counts)
     for folder in sorted(p for p in out.glob("*/*") if p.is_dir() and p.parent != raw):
         print(f"  {folder.relative_to(out)}: {len(list(folder.glob('*.wav')))} files")

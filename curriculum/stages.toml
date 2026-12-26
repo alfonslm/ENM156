@@ -1,5 +1,6 @@
 # The stages curriculum/run.py trains, from easy to hard. scenes: recordings of 4 s to make; epochs: rounds over
 # them; recordings: settings of twomic/make_scenes.py. Their speech and noise are the folders of get_sounds.py
+# with the same name, or the one in `sounds`
 
 [model]
 # The goal is at most 8 ms of delay in total. A frame delays the sound by its own length, and computing it comes on
@@ -31,3 +32,9 @@ leftovers = true # stage 4's sounds, and a third more noise like what stage 4's 
 scenes = 4000
 epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05"]
+
+[stage.6_distinct]
+sounds = "4_all" # with louder and more frequent distinct sounds, because a loss of a quiet one hardly counts
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
