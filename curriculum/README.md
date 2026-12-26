@@ -56,6 +56,8 @@ of the older models at once, so both are scored on the same scenes.
   makes other sentences and noise.
 
 Any one-ear model can be scored: `python -m curriculum.score SOUNDS --model NAME=model.pt --records records/`.
+The table shows clarity, SNR and SI-SDR before and after the model. `--samples samples/`
+also saves a few scenes as separate `-before.wav` and `-after.wav` files.
 
 ## Goals
 

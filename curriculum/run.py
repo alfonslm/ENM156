@@ -6,6 +6,7 @@ model of the one before, and scores every stage's model against the untouched so
   RESULTS/voices/               the made-up voices, saved every few minutes, so they are made only once
   RESULTS/NAME/STAGE/model.pt   the model after a stage; resume.pt while it trains
   RESULTS/NAME/records/         a record per stage (score.py)
+  RESULTS/NAME/samples/         sounds before and after each stage's model
 
 Run it again after a cut: finished stages are skipped, and the unfinished one
 carries on after its last round. The recordings go to WORK; the same ones are
@@ -156,6 +157,7 @@ def main():
                 f"train.epochs={stage['epochs']}", f"train.seed={args.seed}", *plan["model"]["settings"], *args.set])))
         if not (out / "records" / f"{args.name}_{name}.json").exists():
             finish(command("curriculum.score", sounds, "--model", f"{args.name}_{name}={model}", "--records", out / "records",
+                           "--samples", out / "samples",
                            "--count", args.test_scenes))
         before = model
     for name in plan["stage"].keys() - ready.keys():

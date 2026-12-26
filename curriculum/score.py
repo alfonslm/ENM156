@@ -11,7 +11,8 @@ Scores models on test scenes from easy to hard, each at several noise levels:
 A model that knows its training sounds by heart improves "seen" far more than
 "fresh". The first scores are always those of the untouched sound, and what
 counts is how much a model improves on them: --records writes a file per model
-with the score without it, with it, and the difference. The
+with the score without it, with it, and the difference. --samples writes what
+some scenes sound like before and after the model, as separate files. The
 scenes are simulated, so the voice, the distinct sound and the noise in each
 are known apart, and the output is compared with them directly:
 
@@ -39,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import soundfile
 import torch
 
 from denoiser.config import add_config_args, get_device
@@ -66,6 +68,8 @@ LEVELS = (-3, 5, 15)
 STANDS_OUT = 6.0  # dB
 FRAME = 512
 FLOOR = 40.0  # dB; more than this counts as this
+SAMPLES = {("fresh", -3), ("all", -3), ("all", 5), ("all+event", 5)}  # the first scene of each
+BEFORE_TOO = ("clarity", "snr", "si_sdr")  # the others already compare with the untouched sound
 SHOWN = {"noise": 1, "voice": 1, "event": 1, "clarity": 3, "snr": 1, "si_sdr": 1, "chirps": 2, "steady": 1}
 
 
@@ -141,6 +145,7 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--records", type=Path, help="Folder for a record per model.")
+    ap.add_argument("--samples", type=Path, help="Folder for sounds before and after, in a folder per model.")
     add_config_args(ap)
     args = ap.parse_args()
     cfg = load_settings(args.set)
@@ -162,7 +167,7 @@ def main():
         def judge(name, outputs):
             jobs = [pool.submit(score, h[:, 0], v, e, o, sr) for (_, _, h, v, e), o in zip(scenes, outputs)]
             results[name] = [{"set": s[0], "level": s[1], **job.result()} for s, job in zip(scenes, jobs)]
-            show(name, results[name])
+            show(name, results[name], results["untouched"])
 
         judge("untouched", [s[2][:, 0] for s in scenes])
         for name, (path, model, own) in loaded.items():
@@ -174,6 +179,8 @@ def main():
             judge(name, outputs)
             if args.records:
                 write_record(args, name, path, results)
+            if args.samples:
+                write_samples(args.samples / name, scenes, outputs, results["untouched"], results[name], sr)
 
 
 def listens_at(own):
@@ -211,12 +218,35 @@ def write_record(args, name, path, results):
     (args.records / f"{name}.json").write_text(json.dumps(record, indent=1))
 
 
-def show(name, rows):
-    print(f"\n{name}\n{'':16s}" + "".join(f"{m:>9s}" for m in SHOWN))
+def write_samples(folder, scenes, outputs, before, after, sr):
+    """NAME-before.wav and NAME-after.wav at the same volume, and samples.json with the scores of each."""
+    folder.mkdir(parents=True, exist_ok=True)
+    scores = {}
+    for (kind, level, heard, _, _), out, b, a in zip(scenes, outputs, before, after):
+        name = f"{kind.replace('+', '-')}-{level}dB"
+        if (kind, level) not in SAMPLES or name in scores:
+            continue
+        gain = 0.9 / max(abs(heard[:, 0]).max(), abs(out).max())
+        for when, wav in (("before", heard[:, 0]), ("after", out)):
+            soundfile.write(folder / f"{name}-{when}.wav", wav * gain, sr)
+        scores[name] = {when: {m: round(row[m], 4) for m in SHOWN if np.isfinite(row[m])}
+                        for when, row in (("before", b), ("after", a))}
+    (folder / "samples.json").write_text(json.dumps(scores, indent=1))
+
+
+def show(name, rows, untouched):
+    """A table. BEFORE_TOO's scores are shown before and after."""
+    compared = rows is not untouched
+    width = {m: 17 if compared and m in BEFORE_TOO else 9 for m in SHOWN}
+    print(f"\n{name}{' (before > after)' if compared else ''}\n{'':16s}" + "".join(f"{m:>{width[m]}s}" for m in SHOWN))
+    first = means(untouched)
     for kind, levels in means(rows).items():
         for level, scores in levels.items():
-            print(f"{kind:10s}{level:>4s} dB" + "".join(f"{scores[m]:9.{digits}f}" if m in scores else f"{'':9s}"
-                                                        for m, digits in SHOWN.items()), flush=True)
+            cells = [f"{scores[m]:.{digits}f}" if m in scores else "" for m, digits in SHOWN.items()]
+            if compared:
+                cells = [f"{first[kind][level][m]:.{SHOWN[m]}f} > {c}" if c and m in BEFORE_TOO else c
+                         for m, c in zip(SHOWN, cells)]
+            print(f"{kind:10s}{level:>4s} dB" + "".join(f"{c:>{width[m]}s}" for m, c in zip(SHOWN, cells)), flush=True)
 
 
 if __name__ == "__main__":
