@@ -231,6 +231,8 @@ def scene_parts(speech, pool, cfg, rng, event=None):
         kept, splash = add_event(event, louder * 10 ** (rng.uniform(*s["event_level"]) / 10), room, mics, rt60, sr,
                                  length, rng)
         wanted, noise = voice + kept, noise + splash
+    if s["noise_only_share"] and rng.random() < s["noise_only_share"]:
+        wanted, voice = wanted - voice, np.zeros_like(voice)
     heard, gains_db = wanted + noise, []
     for other in range(1, len(heard)):
         gains_db.append(rng.normal(0, s["mic_gain_db"]))

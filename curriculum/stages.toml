@@ -22,7 +22,6 @@ epochs = 10
 recordings = ["scene.snr=[-8,20]"]
 
 [stage.4_all]
-on_hold = true # not trained yet: which part of a distinct sound is noise is still being settled
 scenes = 4000
 epochs = 10
-recordings = ["scene.snr=[-8,20]"]
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05"] # noise alone must become silence

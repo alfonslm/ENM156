@@ -54,7 +54,7 @@ def turning_down_changes_no_ratio():
 def event_is_cut_out():
     wav = np.zeros(5 * SR)
     wav[2 * SR:3 * SR] = clang()
-    return 0.2 * SR < len(event(wav)) <= 2.8 * SR and abs(event(wav)).max() > 0.5
+    return 0.2 * SR < len(event(wav)) <= 2.6 * SR and abs(event(wav)).max() > 0.5
 
 
 def splash_is_split_off():
@@ -109,6 +109,12 @@ def target_holds_the_event():
             and np.array_equal(same, heard))
 
 
+def noise_alone_becomes_silence():
+    cfg, pool = scene(noise_only_share=1.0)
+    heard, target, _ = make_scene(talk(), pool, cfg, np.random.default_rng(2))
+    return heard.any() and not target.any()
+
+
 def scores_make_sense():
     cfg, pool = scene()
     heard, voice, distinct, _ = scene_parts(talk(), pool, cfg, np.random.default_rng(2), clang())
@@ -124,7 +130,7 @@ def scores_make_sense():
 if __name__ == "__main__":
     checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, cuts_are_no_knocks, leftovers_do_not_chirp,
               splash_is_noise_in_a_scene,
-              target_holds_the_event, scores_make_sense)
+              target_holds_the_event, noise_alone_becomes_silence, scores_make_sense)
     results = {check.__name__: bool(check()) for check in checks}
     for name, ok in results.items():
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")

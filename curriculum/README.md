@@ -10,8 +10,10 @@ a 10.7 mm triangle) in stages, each from the model of the one before:
 | `3_steady` | recorded, and as many made-up ones, in rooms | and recordings that are mostly noise |
 | `4_all` | the same | all noise, and in half the scenes a distinct sound to keep |
 
-Stage 4 is on hold until it is settled which part of a distinct sound, such as the
-splash of a falling kettle, counts as noise itself.
+In one of 20 recordings of stage 4 nobody talks, and the target is silence (or the
+distinct sound alone). Of a distinct sound, such as a falling kettle, the splash
+counts as noise: `split.py` makes the part to keep. No sound is faded in or out, so
+a model has no fade to learn.
 
 Every stage has speech from 8 dB below the noise to 20 dB above it. In the
 first two the target is the dry voice that went in.

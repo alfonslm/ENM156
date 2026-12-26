@@ -28,6 +28,8 @@ import time
 import tomllib
 from pathlib import Path
 
+from .split import VERSION
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 TRIANGLE = "[0, [9.27, 5.35, 0], [9.27, -5.35, 0]]"  # 10.7 mm sides, upright along the head, the first one in front
@@ -70,7 +72,10 @@ def keep_voices(sounds, kept, saved):
 def make_sounds(work, results):
     sounds, kept = work / "sounds", results / "voices"
     if (sounds / "noisiness.json").exists():
-        return sounds
+        if (sounds / "split.txt").exists() and (sounds / "split.txt").read_text() == VERSION:
+            return sounds
+        print("The split of distinct sounds has changed: cutting them anew", flush=True)
+        shutil.rmtree(work / "scenes" / "4_all", ignore_errors=True)
     saved = set()
     for path in sorted(kept.glob("*.tar")):
         with tarfile.open(path) as tar:

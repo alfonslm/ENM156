@@ -44,7 +44,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from .noisiness import noisiness
-from .split import split
+from .split import VERSION, split
 
 SR = 16000
 EVENT_TO, STEADY_FROM = 0.3, 0.9
@@ -61,7 +61,6 @@ proident sunt culpa qui officia deserunt mollit anim id est laborum""".split()
 TRAFFIC = {"engine", "train", "airplane", "helicopter", "car_horn", "Traffic", "Car", "Bus", "Metro", "Station"}
 PEOPLE = {"Babble", "Neighbor", "NeighborSpeaking", "AirportAnnouncement", "AirportAnnouncements"}
 EVENT_SECONDS = 2.5
-FADE = SR // 10
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 DOWNLOADS = {
     "kokoro-v1.0.onnx": KOKORO + "kokoro-v1.0.onnx",
@@ -174,8 +173,8 @@ def speak_kokoro(job):
 
 
 def event(wav, parts=None):
-    """The part of a recording around its loudest moment, down to 40 dB below it, and 0.1 s more at each end where it
-    fades in and out. The same piece of `parts` (samples, n), if given."""
+    """The part of a recording around its loudest moment, down to 40 dB below it, not faded. The same piece of
+    `parts` (samples, n), if given."""
     n = SR // 100
     level = 10 * np.log10((wav[:len(wav) // n * n].reshape(-1, n) ** 2).mean(1) + 1e-12)
     peak = int(level.argmax())
@@ -183,13 +182,7 @@ def event(wav, parts=None):
     half = round(EVENT_SECONDS / 2 * SR / n)
     first = max(loud[0], peak - half // 2)
     last = min(loud[-1] + 1, first + 2 * half)
-    start, stop = max(0, first * n - FADE), min(len(wav), last * n + FADE)
-    piece = (wav if parts is None else parts)[start:stop].copy()
-    # Only what is added fades, so a knock keeps its start. At the recording's own ends a short fade must do
-    into, out = max(n, first * n - start), max(n, stop - last * n)
-    piece[:into] = (piece[:into].T * np.linspace(0, 1, into)).T
-    piece[-out:] = (piece[-out:].T * np.linspace(1, 0, out)).T
-    return piece
+    return (wav if parts is None else parts)[first * n:last * n].copy()
 
 
 def without_silence(wav):
@@ -276,6 +269,7 @@ def main():
         else:
             counts["event"] += 1
             write((test if is_test else everything) / "events", name, distinct(read(path)))
+    (out / "split.txt").write_text(VERSION)
     (out / "noisiness.json").write_text(json.dumps({name: round(score, 3) for _, name, _, score, _ in scored}, indent=1))
     print(counts)
     for folder in sorted(p for p in out.glob("*/*") if p.is_dir() and p.parent != raw):
