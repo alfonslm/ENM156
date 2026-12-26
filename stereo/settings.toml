@@ -1,0 +1,54 @@
+# Settings of the stereo denoiser, on top of config.toml's ([stft], [model], [tcn] and [train] are used as they are,
+# and pesq.batch_size and pesq.crop_seconds). Change any of them for a run with --set, e.g. --set stereo.connected=false
+
+[stereo]
+mics = [0, 1] # microphones of each ear the model listens to, by their place in scene.places; the first must be 0
+connected = true # true: one network hears both ears' microphones and gives both ears. false: the same network runs
+                 # once per ear and hears only that ear's own, to compare with
+target = "processed" # what the model is trained towards: "clean", the talker as recorded at each ear, or "processed",
+                     # that voice made easier to follow (see [target])
+clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off
+clarity_scale = 0.1 # its typical size: the term is divided by this
+frame_weight = 0.25 # loss weight of the frames' distance to the target
+frame_scale = 0.003 # its typical size
+space_weight = 1.0 # loss weight of the error in the level and phase difference between the ears, which tell a
+                   # listener where the talker is; 0 = off
+level_scale = 4.0 # typical size of the level difference's error, dB
+phase_scale = 0.2 # and of the phase difference's (1 - cos)
+scenes_dir = "data/stereo" # train-, val- and test-*.parquet, written by stereo/make_scenes.py
+output_dir = "runs/stereo" # used instead of train.output_dir
+resume = false # true: carry on a training that was cut off from its last finished epoch, kept in resume.pt in
+               # output_dir (about three times the model), which is deleted when the training is done
+
+[scene]
+# The simulated recordings stereo/make_scenes.py writes: a talker and noise in a room, heard by a head with the
+# same microphones at each ear. Pairs are ranges, drawn anew per scene
+seconds = 4.0
+head_radius = 0.0875 # m, an average adult's
+ear_angle = 100.0 # degrees from the nose to the middle of an ear's first two microphones: ears sit a little behind the middle
+places = [0.0, 0.0107, 0.0214] # m each microphone of an ear is behind its first, along the head, as in twomic
+talker_angle = 45.0 # degrees the talker may be to the left or right of the nose
+talker_height = 15.0 # degrees the talker may be above or below the ears
+talker_distance = [0.5, 1.5] # m from the middle of the head
+room_min = [3.0, 3.0, 2.3] # m: smallest and largest length, width, height
+room_max = [8.0, 6.0, 3.2]
+rt60 = [0.15, 0.6] # s until the echoes have died out (by 60 dB); [0, 0] = no echoes
+point_noises = [0, 3] # noise sources at a place in the room, each with its own echoes
+directions = 24 # directions the all-round background noise comes from
+snr = [-8, 10] # dB, speech with its echoes against all noise, both by their mean power at the two front microphones
+clean_share = 0.05 # share of the scenes with (almost) no noise, so that a model learns to leave clean speech alone
+speech_level = -24.0 # dBFS of the speech frames, mean of the two ears
+self_noise_db = -69.0 # dBFS of each microphone's own hiss
+mic_gain_db = 1.0 # spread (standard deviation) of the level error of the microphones, against the left front one
+mic_phase_deg = 3.0 # and of their phase error
+
+[target]
+# stereo.target = "processed": twomic's compressor per frequency band and de-esser. Both ears always get the same gain,
+# or a talker to one side would drift towards the middle
+edges = [500.0, 1500.0, 4500.0] # Hz between the bands
+thresholds = [-35.0, -36.0, -44.0, -52.0] # dBFS per band; louder than this is turned down
+ratio = 1.5 # dB in for every dB out above the threshold
+attack_ms = 10.0 # how fast the gain falls when it gets louder
+release_ms = 200.0 # and rises again when it gets quieter
+deess_above = 0.0 # dB the top band may be louder than the one below it before it counts as a sharp s
+deess_ratio = 4.0 # dB in for every dB out above that

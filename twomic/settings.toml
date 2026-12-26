@@ -36,6 +36,8 @@ words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech reco
 words_scale = 1.0 # its typical size, nats per letter
 scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
 output_dir = "runs/twomic" # used instead of train.output_dir
+resume = false # true: carry on a training that was cut off from its last finished epoch, kept in resume.pt in
+               # output_dir (about three times the model), which is deleted when the training is done
 
 [scene]
 # The simulated recordings twomic/make_scenes.py writes: a talker and noise in
@@ -52,6 +54,11 @@ rt60 = [0.15, 0.6] # s until the echoes have died out (by 60 dB); [0, 0] = no ec
 point_noises = [0, 3] # noise sources at a place in the room, each with its own echoes
 directions = 24 # directions the all-round background noise comes from
 snr = [-5, 15] # dB at microphone 0, speech with its echoes against all noise
+noise_only_share = 0.0 # share of the scenes where nobody talks: the target is silence, or the distinct sound alone
+event_share = 0.5 # share of the scenes with a distinct sound in them, such as something falling, if make_scenes.py gets
+                  # --events
+event_level = [0, 10] # dB its loudest 0.1 s is above the voice or the noise, whichever is louder
+keep_events = true # a model should keep it; false: it counts as noise
 speech_level = -24.0 # dBFS of the speech frames at microphone 0, VoiceBank's typical level
 self_noise_db = -69.0 # dBFS of each microphone's own hiss
 mic_gain_db = 1.0 # spread (standard deviation) of the other microphones' level error

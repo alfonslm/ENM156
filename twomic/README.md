@@ -157,6 +157,9 @@ and `[pesq]`'s batch size and piece length of `config.toml`
 (`train.output_dir` is replaced by `twomic.output_dir`). `--set` works for
 both; a `--config` file can only hold `config.toml`'s.
 
+**Distinct sounds:** `make_scenes --events FOLDER` puts one, such as something falling, into half of the
+scenes (`scene.event_share`), as part of what a model should give. `curriculum/` uses it.
+
 ## The simulated sound
 
 Each scene (`scene.py`) is a room of random size with a talker, up to three

@@ -180,10 +180,33 @@ def imperfect(wav, gain_db, phase_deg):
     return np.fft.irfft(np.fft.rfft(wav) * turn, len(wav))
 
 
-def make_scene(speech, pool, cfg, rng):
+def add_event(event, level, room, mics, rt60, sr, length, rng):
+    """Two (microphones, length): the part to keep of a distinct sound at a random
+    place and time, and its noise-like part. The loudest 0.1 s of both together has
+    the power `level` at microphone 0. event: (samples,), or (samples, 2) with the parts."""
+    parts = event.reshape(len(event), -1)[:length]
+    wavs, start = np.zeros((2, length)), rng.integers(max(1, length - len(parts)))
+    wavs[:parts.shape[1], start:start + len(parts)] = parts.T
+    response = room_response(room, place(room, 0.3, rng), mics, rt60, sr, rng)
+    kept, splash = played(wavs[0], response), played(wavs[1], response)
+    n = round(0.1 * sr)
+    loudest = ((kept + splash)[0, :length // n * n].reshape(-1, n) ** 2).mean(1).max()
+    gain = np.sqrt(level / (loudest + 1e-12))
+    return kept * gain, splash * gain
+
+
+def make_scene(speech, pool, cfg, rng, event=None):
+    """scene_parts() for training: the microphones' signals, what a model should
+    give, and what was drawn. A distinct sound (event) is part of the second,
+    unless scene.keep_events is off."""
+    heard, voice, distinct, info = scene_parts(speech, pool, cfg, rng, event)
+    return heard, voice + distinct if cfg["scene"]["keep_events"] else voice, info
+
+
+def scene_parts(speech, pool, cfg, rng, event=None):
     """One scene around a mono speech clip. Returns the microphones' signals
-    (samples, microphones), the clean talker at microphone 0 with its echoes (what a
-    model should give: it removes noise, not the room), and what was drawn."""
+    (samples, microphones), the clean talker at microphone 0 with its echoes (a
+    model removes noise, not the room), the part to keep of the distinct sound there, and what was drawn."""
     s, sr, length = cfg["scene"], cfg["data"]["sample_rate"], len(speech)
     room = rng.uniform(s["room_min"], s["room_max"])
     rt60 = rng.uniform(*s["rt60"])
@@ -202,13 +225,20 @@ def make_scene(speech, pool, cfg, rng):
     snr = rng.uniform(*s["snr"])
     noise *= np.sqrt(active_power(voice[0], sr)) / rms(noise[0]) * 10 ** (-snr / 20)
 
-    heard, gains_db = voice + noise, []
+    wanted = voice
+    if event is not None:
+        louder = max(active_power(voice[0], sr), (noise[0] ** 2).mean())
+        kept, splash = add_event(event, louder * 10 ** (rng.uniform(*s["event_level"]) / 10), room, mics, rt60, sr,
+                                 length, rng)
+        wanted, noise = voice + kept, noise + splash
+    if s["noise_only_share"] and rng.random() < s["noise_only_share"]:
+        wanted, voice = wanted - voice, np.zeros_like(voice)
+    heard, gains_db = wanted + noise, []
     for other in range(1, len(heard)):
         gains_db.append(rng.normal(0, s["mic_gain_db"]))
         heard[other] = imperfect(heard[other], gains_db[-1], rng.normal(0, s["mic_phase_deg"]))
     heard += rng.normal(0, 10 ** (s["self_noise_db"] / 20), heard.shape)
-    clean = voice[0]
     down = min(1.0, 0.99 / abs(heard).max())  # turned down if it would clip, as make_mixtures does
     info = {"snr": snr, "rt60": rt60, "distance": distance, "noise": ",".join(kinds),
             "mic_gain_db": ",".join(f"{g:.3f}" for g in gains_db), "gain": down}
-    return (heard * down).T, clean * down, info
+    return (heard * down).T, voice[0] * down, (wanted - voice)[0] * down, info
