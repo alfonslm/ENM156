@@ -169,7 +169,7 @@ def main():
     ap.add_argument("--records", type=Path, help="Folder for a record per model.")
     ap.add_argument("--samples", type=Path, help="Folder for sounds dry, before and after, in a folder per model.")
     ap.add_argument("--hours", type=float, nargs=2, metavar=("REAL", "COUNTED"), help="Hours of recordings the model was "
-                    "trained on, for the record: all of them, and with earlier stages counted less (run.py).")
+                    "trained on, for the record: all of them, and with 80 %% of those before the newest stage (run.py).")
     add_config_args(ap)
     args = ap.parse_args()
     cfg = load_settings(args.set)

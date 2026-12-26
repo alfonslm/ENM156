@@ -35,7 +35,7 @@ REPO = HERE.parent
 TRIANGLE = "[0, [9.27, 5.35, 0], [9.27, -5.35, 0]]"  # 10.7 mm sides, upright along the head, the first one in front
 VOICES = ("1_white/speech", "test/speech_fresh")
 SAVE_EVERY = 180  # s
-EARLIER = 0.8  # what an hour of a stage counts against one of the stage after it, when training hours are compared
+EARLIER = 0.8  # what an hour of any stage before the newest counts, when training hours are compared
 
 
 def command(module, *args):
@@ -112,10 +112,10 @@ def scene_maker(work, sounds, name, stage, places):
 
 def hours(scenes):
     """(real, counted) hours of recordings a model was trained on. scenes: how many per stage, the newest last. In the
-    second each stage counts EARLIER of the next one, since the first ones mostly make the later ones learn faster."""
+    second all stages before the newest count EARLIER, since they mostly make it learn faster."""
     seconds = tomllib.loads((REPO / "twomic" / "settings.toml").read_text())["scene"]["seconds"]
     real = [count * seconds / 3600 for count in scenes]
-    return sum(real), sum(h * EARLIER ** age for age, h in enumerate(reversed(real)))
+    return sum(real), real[-1] + EARLIER * sum(real[:-1])
 
 
 def direct(stages):
