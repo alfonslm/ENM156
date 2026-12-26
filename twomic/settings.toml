@@ -1,0 +1,68 @@
+# Settings of the denoiser with extra microphones, on top of config.toml's ([stft],
+# [model], [tcn] and [train] are used as they are, and pesq.batch_size and pesq.crop_seconds). Change any of them for a
+# run with --set, e.g. --set scene.spacing=0.02 --set train.epochs=5
+
+[twomic]
+mics = [0, 2] # microphones the model listens to, by their place in scene.places; the first must be 0. [0] = only
+              # that one, the project's normal input, to compare with
+bands = 0 # merge the level inputs into about this many bands, narrow at low frequencies; 0 = every STFT bin
+direction_bands = 8 # with bands above 0: bands the microphones' time difference is merged into
+loop = false # true: the model also hears its own output of the frame before. Adds no delay
+loop_passes = 3 # training with loop: each batch goes through the model 1 to this many times, every time hearing the
+                # output of the time before; that is much faster than frame by frame, which is how it runs afterwards
+target = "processed" # what the model is trained towards: "clean", the talker as recorded, or "processed", that
+                     # voice made easier to follow (see [target])
+clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off
+clarity_scale = 0.1 # its typical size: the term is divided by this
+frame_weight = 0.25 # loss weight of the frames' distance to the target, which ESTOI needs to settle the level and
+                    # the highest frequencies; 0 = off. 1 with clarity_weight = 0: trained on similarity only
+frame_scale = 0.003 # its typical size
+snr_weight = 0.0 # loss weight of the output's SNR against the target, in the waveform; 0 = off. The two terms above
+                 # hardly see the phase, so with this off a model can sound clear and still have a low SNR
+snr_scale = 5.0 # its typical size, dB below snr_goal
+snr_goal = 30.0 # dB from where on a better SNR hardly counts
+speech_weight = 0.0 # loss weight of the SNR where the target speaks, the mean over its frames in dB, so quiet speech
+                    # counts as much as loud; 0 = off. With snr_goal and snr_scale, like the next one
+pause_weight = 0.0 # loss weight of the noise left where the target is silent, in dB below its speech; 0 = off.
+                   # Above about 0.05 it pays to turn everything down, speech too
+speech_range = 30.0 # dB below its loudest frame that still counts as speech
+speech_frame = 0.032 # s, the length of those frames
+words_weight = 0.0 # loss weight of wrong speech; 0 = off. A trained speech recognizer writes down the target and tells
+                   # how badly the output fits those letters: worst where it clearly says something else, or speaks
+                   # where the target is silent. Training only; downloads 360 MB the first time
+words_scale = 1.0 # its typical size, nats per letter
+scenes_dir = "data/scenes" # train-, val- and test-*.parquet, written by twomic/make_scenes.py
+output_dir = "runs/twomic" # used instead of train.output_dir
+
+[scene]
+# The simulated recordings twomic/make_scenes.py writes: a talker and noise in
+# a room, picked up by microphones in a line. Pairs are ranges, drawn anew per scene
+seconds = 4.0
+places = [0.0, 0.00535, 0.0107, 0.0214] # m each microphone is behind the first, away from the talker; must be the
+                 # real ones' places. Not in a line: [behind, up, out from the head] instead of a number. A model can listen to some of them only (twomic.mics). 0.0107 is half a sample
+                 # of travel time at 16 kHz; above 0.0214 the direction gets ambiguous near 8 kHz
+talker_angle = 20 # degrees the talker may be off the line through the microphones (microphone 0 is the nearest)
+talker_distance = [0.3, 1.5] # m
+room_min = [3.0, 3.0, 2.3] # m: smallest and largest length, width, height
+room_max = [8.0, 6.0, 3.2]
+rt60 = [0.15, 0.6] # s until the echoes have died out (by 60 dB); [0, 0] = no echoes
+point_noises = [0, 3] # noise sources at a place in the room, each with its own echoes
+directions = 24 # directions the all-round background noise comes from
+snr = [-5, 15] # dB at microphone 0, speech with its echoes against all noise
+speech_level = -24.0 # dBFS of the speech frames at microphone 0, VoiceBank's typical level
+self_noise_db = -69.0 # dBFS of each microphone's own hiss
+mic_gain_db = 1.0 # spread (standard deviation) of the other microphones' level error
+mic_phase_deg = 3.0 # and of its phase error
+
+[target]
+# twomic.target = "processed": a compressor per frequency band, which brings quiet parts of speech closer to the
+# loud ones, and a de-esser. Afterwards the voice gets back the level it had
+edges = [500.0, 1500.0, 4500.0] # Hz between the bands
+thresholds = [-35.0, -36.0, -44.0, -52.0] # dBFS per band; louder than this is turned down. About 8 dB below each
+                                          # band's usual level in speech of scene.speech_level
+ratio = 1.5 # dB in for every dB out above the threshold. Gentle on purpose: a stronger one also lifts the room's
+            # echo between the words, which sounds less clear (DNSMOS)
+attack_ms = 10.0 # how fast the gain falls when it gets louder
+release_ms = 200.0 # and rises again when it gets quieter
+deess_above = 0.0 # dB the top band may be louder than the one below it before it counts as a sharp s
+deess_ratio = 4.0 # dB in for every dB out above that
