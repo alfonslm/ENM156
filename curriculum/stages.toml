@@ -1,0 +1,26 @@
+# The stages curriculum/run.py trains, from easy to hard. scenes: recordings of 4 s to make; epochs: rounds over
+# them; recordings: settings of twomic/make_scenes.py. Their speech and noise are the folders of get_sounds.py
+
+[model]
+# 8 ms delay. The voice is judged by its clarity (ESTOI) and, in the waveform, against the dry voice (snr_weight)
+settings = ["model.type='tcn'", "stft.n_fft=128", "stft.hop=64", "twomic.target='clean'", "twomic.snr_weight=1.0"]
+
+[stage.1_white]
+scenes = 2000
+epochs = 5
+recordings = ["scene.snr=[-8,20]", "scene.rt60=[0,0]"] # no echoes: the target is the dry voice itself
+
+[stage.2_coloured]
+scenes = 1000
+epochs = 4
+recordings = ["scene.snr=[-8,20]", "scene.rt60=[0,0]"]
+
+[stage.3_steady]
+scenes = 2000
+epochs = 5
+recordings = ["scene.snr=[-8,20]"]
+
+[stage.4_all]
+scenes = 4000
+epochs = 6
+recordings = ["scene.snr=[-8,20]"]

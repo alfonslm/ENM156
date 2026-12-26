@@ -1,0 +1,60 @@
+# Training from easy sounds to hard ones
+
+Trains one small model (`twomic/`'s TCN, 1.7 M weights, 8 ms delay, three microphones) in
+stages, each from the model of the one before:
+
+| Stage | Voices | Noise |
+|---|---|---|
+| `1_white` | made up (text to speech), no echoes | white |
+| `2_coloured` | the same | white, pink, brown |
+| `3_steady` | recorded, and as many made-up ones, in rooms | and recordings that are mostly noise |
+| `4_all` | the same | all noise, and in half the scenes a distinct sound to keep |
+
+Every stage has speech from 8 dB below the noise to 20 dB above it. In the
+first two the target is the dry voice that went in.
+
+## What counts as noise
+
+`noisiness.py` measures it: the share of a recording's energy that the steady
+background of the second before and after explains. On ESC-50's labels it ranks
+steady kinds (rain, wind, engines, ...) above distinct ones (knocks, glass, a
+dog, ...) in 93 % of all pairs. The middle values are 1.00 for a vacuum cleaner, 0.99 for
+an engine, 0.18 for a knock, 0.05 for breaking glass and 0.00 for opening a can.
+
+- At most 0.3: a distinct sound. It is part of the target, so the model learns to keep it.
+- Everything else is noise and is turned down, traffic included. What can't be
+  told apart from noise is the wearer's to bring back, with the wet/dry mixer.
+- Other people talking is noise at any score.
+
+It measures steadiness only: a constant horn or siren counts as noise.
+
+## Running
+
+```bash
+.venv/bin/pip install piper-tts kokoro-onnx
+.venv/bin/python -m curriculum.run data/from_easy runs/from_easy --name three_mics
+.venv/bin/python curriculum/tests/test_curriculum.py      # no dataset
+```
+
+Or [`train_on_colab.ipynb` in Colab](https://colab.research.google.com/github/alfonslm/ENM156-fork/blob/main/curriculum/train_on_colab.ipynb).
+The microphones' places are one setting (`--places`, `PLACES` in the notebook); the
+recordings are made for them.
+
+## Scores
+
+`score.py` lists what it measures and on which scenes. Two things to know:
+
+- **What counts is the improvement.** Every record holds the scores of the untouched
+  sound, the model's, and the difference.
+- **Learning by heart.** The *fresh* scenes are made-up voices no stage has, reading random
+  lorem ipsum in newly made noise; *seen* are sounds the model trained on. If *seen*
+  improves and *fresh* doesn't, the model is memorising. `get_sounds.py --fresh-seed 1`
+  makes other sentences and noise.
+
+Any one-ear model can be scored: `python -m curriculum.score SOUNDS --model NAME=model.pt --records records/`.
+
+## Limits
+
+- All scenes are simulated; no real hearing aid recordings.
+- ESC-50 is for non-commercial use (CC BY-NC 3.0), so models trained on stage 3 or 4 are too.
+- ESC-50 has no falling pan. The closest are breaking glass, opening a can and knocks.

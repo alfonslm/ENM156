@@ -1,0 +1,130 @@
+"""
+Trains a denoiser from easy sounds to hard ones: makes the sounds and the
+recordings, trains the stages of stages.toml one after the other, each from the
+model of the one before, and scores every stage's model against the untouched sound.
+
+  RESULTS/voices.tar            the made-up voices, so they are made only once
+  RESULTS/NAME/STAGE/model.pt   the model after a stage; resume.pt while it trains
+  RESULTS/NAME/records/         a record per stage (score.py)
+
+Run it again after a cut: finished stages are skipped, and the unfinished one
+carries on after its last round. The recordings go to WORK; the same ones are
+made again if they are gone.
+
+  .venv/bin/python -m curriculum.run WORK RESULTS --name three_mics
+
+--direct skips the first stages and trains as many steps on the last one, to
+see what the stages are good for.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+VOICES = ("1_white/speech", "test/speech_fresh")
+
+
+def command(module, *args):
+    env = os.environ | {"PYTHONPATH": str(REPO / "src"), "PYTHONUNBUFFERED": "1"}
+    return subprocess.Popen([sys.executable, "-m", module, *map(str, args)], cwd=REPO, env=env)
+
+
+def finish(process):
+    if process.wait():
+        raise SystemExit(f"{' '.join(process.args[2:4])} stopped with exit code {process.returncode}, see above")
+
+
+def sets(settings):
+    return [part for s in settings for part in ("--set", s)]
+
+
+def make_sounds(work, results):
+    sounds, kept = work / "sounds", results / "voices.tar"
+    if (sounds / "noisiness.json").exists():
+        return sounds
+    if kept.exists():
+        with tarfile.open(kept) as tar:
+            tar.extractall(sounds, filter="data")
+    finish(command("curriculum.get_sounds", sounds))
+    if not kept.exists():
+        part = kept.with_suffix(".part")
+        with tarfile.open(part, "w") as tar:
+            for folder in VOICES:
+                tar.add(sounds / folder, folder)
+        part.rename(kept)
+    return sounds
+
+
+def scene_maker(work, sounds, name, stage, places):
+    """Starts making a stage's recordings, or None if they are there. Half-made ones are made anew."""
+    folder = work / "scenes" / name
+    if (folder / "done").exists():
+        return None
+    shutil.rmtree(folder, ignore_errors=True)
+    events = ("--events", sounds / name / "events") if (sounds / name / "events").exists() else ()
+    return command("twomic.make_scenes", folder, "train", "--count", stage["scenes"], "--val-count", 100,
+                   "--speech", sounds / name / "speech", "--noise", sounds / name / "noise", *events,
+                   *sets([f"scene.places={places}", *stage["recordings"]]))
+
+
+def direct(stages):
+    """The last stage alone, for as many steps as all of them take."""
+    name, last = list(stages.items())[-1]
+    steps = sum(s["scenes"] * s["epochs"] for s in stages.values())
+    return {name: {**last, "epochs": round(steps / last["scenes"])}}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("work", type=Path, help="Folder for the sounds and the recordings (12 GB).")
+    ap.add_argument("results", type=Path, help="Folder for what is worth keeping.")
+    ap.add_argument("--name", default="three_mics", help="This training's folder in RESULTS.")
+    ap.add_argument("--places", default="0,10.7,21.4", help="mm each microphone is behind the first, comma separated.")
+    ap.add_argument("--mics", help="Numbers of the microphones to listen to, if not all.")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--direct", action="store_true")
+    ap.add_argument("--only-sounds", action="store_true", help="Stop when the made-up voices are in RESULTS.")
+    ap.add_argument("--test-scenes", type=int, default=25, help="Per kind of noise and level.")
+    ap.add_argument("--set", action="append", default=[], help="More settings of twomic.train.")
+    args = ap.parse_args()
+    work, results = args.work.resolve(), args.results.resolve()
+    out = results / args.name
+    out.mkdir(parents=True, exist_ok=True)
+    places = [float(p) / 1000 for p in args.places.split(",")]
+    mics = [int(m) for m in args.mics.split(",")] if args.mics else list(range(len(places)))
+    plan = tomllib.loads((HERE / "stages.toml").read_text())
+    stages = direct(plan["stage"]) if args.direct else plan["stage"]
+
+    sounds = make_sounds(work, results)
+    if args.only_sounds:
+        return
+    left = [name for name in stages if not (out / name / "model.pt").exists()]
+    before, making = "", {}
+    for name, stage in stages.items():
+        model = out / name / "model.pt"
+        if name in left:
+            for soon in left[left.index(name):][:2]:  # the next stage's are made while this one trains
+                if soon not in making:
+                    making[soon] = scene_maker(work, sounds, soon, stages[soon], places)
+            if making[name]:
+                finish(making[name])
+                (work / "scenes" / name / "done").touch()
+            print(f"\n===== {args.name}: {name}", flush=True)
+            finish(command("twomic.train", *sets([
+                f"twomic.scenes_dir={work / 'scenes' / name}", f"twomic.output_dir={out / name}", f"twomic.mics={mics}",
+                f"scene.places={places}", "twomic.resume=true", f"train.init_from={before}",
+                f"train.epochs={stage['epochs']}", f"train.seed={args.seed}", *plan["model"]["settings"], *args.set])))
+        if not (out / "records" / f"{args.name}_{name}.json").exists():
+            finish(command("curriculum.score", sounds, "--model", f"{args.name}_{name}={model}", "--records", out / "records",
+                           "--count", args.test_scenes))
+        before = model
+
+
+if __name__ == "__main__":
+    main()

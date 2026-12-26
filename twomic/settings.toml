@@ -51,6 +51,10 @@ rt60 = [0.15, 0.6] # s until the echoes have died out (by 60 dB); [0, 0] = no ec
 point_noises = [0, 3] # noise sources at a place in the room, each with its own echoes
 directions = 24 # directions the all-round background noise comes from
 snr = [-5, 15] # dB at microphone 0, speech with its echoes against all noise
+event_share = 0.5 # share of the scenes with a distinct sound in them, such as something falling, if make_scenes.py gets
+                  # --events
+event_level = [0, 10] # dB its loudest 0.1 s is above the voice or the noise, whichever is louder
+keep_events = true # a model should keep it; false: it counts as noise
 speech_level = -24.0 # dBFS of the speech frames at microphone 0, VoiceBank's typical level
 self_noise_db = -69.0 # dBFS of each microphone's own hiss
 mic_gain_db = 1.0 # spread (standard deviation) of the other microphones' level error
