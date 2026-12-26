@@ -1,8 +1,8 @@
 """
 Scores models on test scenes from easy to hard, each at several noise levels:
 
-  coloured, traffic, all   recorded voices no model was trained on, in white,
-                   pink or brown noise, traffic, and all noise
+  coloured, hum, traffic, all   recorded voices no model was trained on, in
+                   white, pink or brown noise, made-up hums, traffic, and all noise
   all+event        with a distinct sound a model should keep
   fresh, fresh+all made-up voices reading lorem ipsum, in newly made coloured
                    noise and in all noise
@@ -12,7 +12,7 @@ A model that knows its training sounds by heart improves "seen" far more than
 "fresh". The first scores are always those of the untouched sound, and what
 counts is how much a model improves on them: --records writes a file per model
 with the score without it, with it, and the difference. --samples writes what
-some scenes sound like before and after the model, as separate files. The
+some scenes sound like dry, before and after the model, as separate files. The
 scenes are simulated, so the voice, the distinct sound and the noise in each
 are known apart, and the output is compared with them directly:
 
@@ -58,6 +58,7 @@ SETS = {  # speech, noise, distinct sounds
     "fresh": ("test/speech_fresh", "test/noise_coloured", None),
     "fresh+all": ("test/speech_fresh", "test/noise_all", None),
     "coloured": ("test/speech", "test/noise_coloured", None),
+    "hum": ("test/speech", "test/noise_hum", None),
     "traffic": ("test/speech", "test/noise_traffic", None),
     "all": ("test/speech", "test/noise_all", None),
     "all+event": ("test/speech", "test/noise_all", "test/events"),
@@ -79,6 +80,9 @@ def make_scenes(folder, count, cfg, seed):
     sr, length = cfg["data"]["sample_rate"], round(cfg["scene"]["seconds"] * cfg["data"]["sample_rate"])
     out = []
     for name, (speech, noise, distinct_sounds) in SETS.items():
+        if not (folder / noise).exists():
+            print(f"No {folder / noise}, so no {name!r} test: remake the sounds")
+            continue
         speakers = wav_speech(folder / speech, sr)
         events = event_files(folder / distinct_sounds, 0, sr)[0] if distinct_sounds else []
         pool = NoisePool(wav_noise(folder / noise, 0, sr)[0])
@@ -155,7 +159,7 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--records", type=Path, help="Folder for a record per model.")
-    ap.add_argument("--samples", type=Path, help="Folder for sounds before and after, in a folder per model.")
+    ap.add_argument("--samples", type=Path, help="Folder for sounds dry, before and after, in a folder per model.")
     add_config_args(ap)
     args = ap.parse_args()
     cfg = load_settings(args.set)
@@ -209,7 +213,8 @@ def means(rows):
         for level in LEVELS:
             some = [r for r in rows if r["set"] == kind and r["level"] == level]
             values = {m: [r[m] for r in some if np.isfinite(r[m])] for m in SHOWN}
-            out.setdefault(kind, {})[str(level)] = {m: round(float(np.mean(v)), 4) for m, v in values.items() if v}
+            if some:
+                out.setdefault(kind, {})[str(level)] = {m: round(float(np.mean(v)), 4) for m, v in values.items() if v}
     return out
 
 
@@ -229,15 +234,16 @@ def write_record(args, name, path, results):
 
 
 def write_samples(folder, scenes, outputs, before, after, sr):
-    """NAME-before.wav and NAME-after.wav at the same volume, and samples.json with the scores of each."""
+    """NAME-dry.wav (what a model should give), NAME-before.wav and NAME-after.wav at the same volume, and samples.json with the scores of each."""
     folder.mkdir(parents=True, exist_ok=True)
     scores = {}
-    for (kind, level, heard, _, _), out, b, a in zip(scenes, outputs, before, after):
+    for (kind, level, heard, voice, event), out, b, a in zip(scenes, outputs, before, after):
         name = f"{kind.replace('+', '-')}-{level}dB"
         if (kind, level) not in SAMPLES or name in scores:
             continue
-        gain = 0.9 / max(abs(heard[:, 0]).max(), abs(out).max())
-        for when, wav in (("before", heard[:, 0]), ("after", out)):
+        dry = voice + event
+        gain = 0.9 / max(abs(wav).max() for wav in (dry, heard[:, 0], out))
+        for when, wav in (("dry", dry), ("before", heard[:, 0]), ("after", out)):
             soundfile.write(folder / f"{name}-{when}.wav", wav * gain, sr)
         scores[name] = {when: {m: round(row[m], 4) for m in SHOWN if np.isfinite(row[m])}
                         for when, row in (("before", b), ("after", a))}

@@ -61,6 +61,7 @@ proident sunt culpa qui officia deserunt mollit anim id est laborum""".split()
 TRAFFIC = {"engine", "train", "airplane", "helicopter", "car_horn", "Traffic", "Car", "Bus", "Metro", "Station"}
 PEOPLE = {"Babble", "Neighbor", "NeighborSpeaking", "AirportAnnouncement", "AirportAnnouncements"}
 EVENT_SECONDS = 2.5
+HUMS = 48  # made-up hums and buzzes
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 DOWNLOADS = {
     "kokoro-v1.0.onnx": KOKORO + "kokoro-v1.0.onnx",
@@ -115,6 +116,22 @@ def coloured(samples, slope, rng):
     """Noise whose power falls by `slope` times 3 dB per octave above 50 Hz: 0 is white, 1 pink, 2 brown."""
     f = np.maximum(np.fft.rfftfreq(samples, 1 / SR), 50)
     wav = np.fft.irfft(np.fft.rfft(rng.normal(size=samples)) * f ** (-slope / 2), samples)
+    return 0.1 * wav / wav.std()
+
+
+def hum(samples, rng):
+    """A steady hum or buzz as from the mains, a motor or a bad cable: a tone at 50 to 400 Hz with overtones, whose pitch
+    and level drift a little."""
+    pitch = rng.choice([50, 60, 100, 120]) if rng.random() < 0.5 else 50 * 8 ** rng.random()
+    t = np.arange(samples) / SR
+    drift = sum(rng.uniform(0, 0.002) * np.sin(2 * np.pi * (rng.uniform(0.02, 0.3) * t + rng.random())) for _ in range(3))
+    phase = 2 * np.pi * np.cumsum(pitch * (1 + drift)) / SR
+    dull, odd_only = rng.uniform(0.3, 2.0), rng.random() < 0.3  # from a buzz with many overtones to a soft hum
+    count = int(min(40, 7500 // pitch))
+    strong = rng.integers(1, min(count, 8) + 1)  # one overtone that stands out, as 199 Hz does in a washing machine
+    wav = sum((k ** -dull * rng.uniform(0.3, 1) + (k == strong)) * np.sin(k * phase + 2 * np.pi * rng.random())
+              for k in range(1, count + 1) if k % 2 or not odd_only or k == strong)
+    wav = wav * (1 + 0.1 * np.sin(2 * np.pi * (rng.uniform(0.05, 0.5) * t + rng.random())))
     return 0.1 * wav / wav.std()
 
 
@@ -256,6 +273,13 @@ def main():
             for folder in (easy, tinted, steady, everything)[slope > 0:]:
                 write(folder / "noise", f"{name}_{n}", coloured(60 * SR, slope, hiss))
         write(test / "noise_coloured", name, coloured(60 * SR, slope, np.random.default_rng([1, args.fresh_seed, slope])))
+    buzz = np.random.default_rng(2)
+    for n in range(HUMS):
+        wav = hum(60 * SR, buzz)
+        for folder in (tinted, steady, everything)[n >= HUMS // 4:]:  # stage 2 has few noises, so it gets fewer
+            write(folder / "noise", f"hum_{n:02d}", wav)
+    for n in range(8):
+        write(test / "noise_hum", f"hum_{n}", hum(60 * SR, np.random.default_rng([3, args.fresh_seed, n])))
     counts = {"noise": 0, "event": 0}
     for kind, name, is_test, score, path in scored:
         if kind in PEOPLE or score > EVENT_TO:

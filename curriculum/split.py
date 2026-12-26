@@ -13,10 +13,10 @@ down instead of removed, which hides what is left of the chirps: by FLOOR where
 there is something to keep, and down to PURE where there is only noise.
 """
 import numpy as np
-from scipy.ndimage import find_objects, gaussian_filter, gaussian_filter1d, label, maximum_filter1d, median_filter
+from scipy.ndimage import find_objects, gaussian_filter, gaussian_filter1d, label, maximum_filter1d, median_filter, uniform_filter1d
 from scipy.signal import istft, stft
 
-VERSION = "4"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
+VERSION = "5"  # changed with anything below, so that run.py cuts the training's distinct sounds anew
 FRAME, HOP = 0.032, 0.008  # s
 LASTING, WIDE = 0.2, 500.0  # s and Hz a tone and a stroke are looked for over
 EDGE = 0.3  # s mirrored before and after the sound: a hard start or stop would look like a stroke, and be kept
@@ -27,6 +27,8 @@ SOMETHING = (-20.0, -10.0)  # dB of the sound around a moment that is to be kept
 AROUND = 0.3  # s, how far around a moment counts (standard deviation)
 HOLD = 1.0  # s before and after such a moment before it gets quieter than FLOOR, so that the noise doesn't come and go
 RUMBLE = 150.0  # Hz: what is below is no tone, and isn't counted as something to keep
+HUM = 8.0  # dB a tone's level must vary in a recording of 1.5 s or more, or it is a hum, which is noise. A bell dies
+           # away, and a horn starts and stops
 
 
 def without_spots(points, high, long):
@@ -37,6 +39,15 @@ def without_spots(points, high, long):
         if f.stop - f.start >= high and t.stop - t.start >= long:
             out[f, t] |= groups[f, t] == i
     return out
+
+
+def hums(level, frames_per_second):
+    """The frequencies whose level (frequencies, frames) hardly changes from start to end, and their neighbours."""
+    if level.shape[1] < 1.5 * frames_per_second:
+        return np.zeros((len(level), 1), bool)
+    smooth = uniform_filter1d(level ** 2, round(0.2 * frames_per_second), axis=1)
+    low, high = np.percentile(10 * np.log10(smooth + 1e-12), (5, 95), axis=1)
+    return maximum_filter1d(high - low < HUM, 3)[:, None]
 
 
 def split(wav, sr, margin=MARGIN):
@@ -51,7 +62,7 @@ def split(wav, sr, margin=MARGIN):
     inside = np.zeros(level.shape[1], bool)  # what is mirrored would make a spot at the end twice as long
     inside[edge // hop:(edge + len(wav)) // hop + 1] = True
     heard = (np.arange(len(level)) * sr / n >= RUMBLE)[:, None]
-    keep = (without_spots((tone > margin * stroke) & inside & heard, 1, round(SHORTEST * sr / hop))
+    keep = (without_spots((tone > margin * stroke) & inside & heard & ~hums(level[:, inside], sr / hop), 1, round(SHORTEST * sr / hop))
             | without_spots((stroke > margin * tone) & inside, round(NARROWEST * n / sr), 1)).astype(float)
     keep = np.maximum(keep, gaussian_filter(keep, 1))
     power = level ** 2
