@@ -1,0 +1,2 @@
+# The trained models here are committed on purpose; the root .gitignore ignores *.pt
+!models/*.pt

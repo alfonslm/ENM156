@@ -16,6 +16,7 @@ behaviour changes.
 | `CONTRIBUTING.md` | upstream's rules for issues, commits and pull requests; follow them for anything offered upstream |
 | `docs/` | setup per system, the datasets and where to get them, how the spiking network works |
 | `config.toml` | every setting, documented inline; personal overrides go in `config.local.toml` (git-ignored) |
+| `twomic/README.md` | the denoiser with a second or third microphone: simulated recordings, training, scoring, limits |
 | `legacy/README.md` | how the old single-file scripts map to today's settings |
 | `plugin/README.md` | the plugin: decisions and licences, build and test commands, core API, latency, the real-time and ARA sections, limits, and the checklists for testing in a DAW |
 | `plugin/tools/README.md` | the exported model file format, the golden test vectors, and the exact semantics a port must reproduce |
@@ -58,6 +59,9 @@ git log --oneline origin/main..FETCH_HEAD   # what the fork doesn't have yet
 ```bash
 # Python: every script in tests/, no dataset needed
 for t in tests/test_*.py; do .venv/bin/python "$t" || break; done
+
+# The denoiser with more microphones, no dataset needed
+for t in twomic/tests/test_*.py; do .venv/bin/python "$t" || break; done
 
 # The exporter and the golden vectors, against src/denoiser/
 .venv/bin/python plugin/tools/check_roundtrip.py && .venv/bin/python plugin/tools/check_golden.py
