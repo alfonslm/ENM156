@@ -29,7 +29,7 @@ dog, ...) in 93 % of all pairs. The middle values are 1.00 for a vacuum cleaner,
 an engine, 0.18 for a knock, 0.05 for breaking glass and 0.00 for opening a can.
 
 - At most 0.3: a distinct sound. It is part of the target, so the model learns to keep it.
-- Crying babies, sirens, alarms and car horns are kept at any score, unless the split
+- Crying babies, sirens, alarms, car horns and church bells are kept at any score, unless the split
   leaves almost nothing of them.
 - Everything else is noise and is turned down, traffic included. What can't be
   told apart from noise is the wearer's to bring back, with the wet/dry mixer.

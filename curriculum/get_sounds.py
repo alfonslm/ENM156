@@ -61,8 +61,9 @@ aute irure in reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur
 proident sunt culpa qui officia deserunt mollit anim id est laborum""".split()
 TRAFFIC = {"engine", "train", "airplane", "helicopter", "car_horn", "Traffic", "Car", "Bus", "Metro", "Station"}
 PEOPLE = {"Babble", "Neighbor", "NeighborSpeaking", "AirportAnnouncement", "AirportAnnouncements"}
-KEPT = {"crying_baby", "siren", "clock_alarm", "car_horn"}  # no noise, however steady: what the split leaves of them is
-KEPT_FROM = -15.0  # kept, unless it is less than this many dB of the recording
+# No noise, however steady: what the split leaves of them is kept, unless it is less than KEPT_FROM dB of the recording
+KEPT = {"crying_baby", "siren", "clock_alarm", "car_horn", "church_bells"}
+KEPT_FROM = -15.0
 UNCLEAR_TO = 0.8  # noise up to this score is left out of the training if its kind has events as well: a bark can't be
                   # both something to keep and something to remove
 EVENT_SECONDS = 2.5
