@@ -13,7 +13,7 @@ import numpy as np
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from curriculum.get_sounds import coloured, distinct, event  # noqa: E402
 from curriculum.noisiness import background_ratio, noisiness  # noqa: E402
-from curriculum.score import FLOOR, kurtosis, score, spectrum  # noqa: E402
+from curriculum.score import FLOOR, a_curve, kurtosis, score, spectrum  # noqa: E402
 from curriculum.split import split  # noqa: E402
 from twomic.scene import NoisePool, make_scene, scene_parts  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
@@ -121,7 +121,9 @@ def scores_make_sense():
     heard = heard[:, 0]
     untouched, perfect, no_event, silent = (score(heard, voice, distinct, out, SR) for out in (
         heard, voice + distinct, voice, np.zeros_like(voice)))
-    return (abs(untouched["noise"]) < 0.5 and abs(untouched["event"]) < 1 and untouched["steady"] == 0
+    curve = 10 * np.log10(a_curve([100, 1000, 4000]))  # the standard's table: -19.1, 0 and 1.0 dB
+    return (np.allclose(curve, [-19.1, 0, 1.0], atol=0.1) and abs(untouched["noise_a"]) < 0.5 and perfect["noise_a"] == FLOOR
+            and abs(untouched["noise"]) < 0.5 and abs(untouched["event"]) < 1 and untouched["steady"] == 0
             and perfect["noise"] == FLOOR and abs(perfect["event"]) < 0.1 and abs(perfect["voice"]) < 0.1
             and no_event["event"] > 15 and abs(no_event["voice"]) < 1
             and silent["voice"] == FLOOR and abs(silent["snr"]) < 0.1)

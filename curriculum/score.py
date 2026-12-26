@@ -18,6 +18,7 @@ are known apart, and the output is compared with them directly:
 
   noise     dB the noise is turned down, where it is louder than the rest
             (what the output has too much or too little there, against the noise)
+  noise_a   the same with the A curve, nearer to what is heard: rumble hardly counts
   voice     dB the voice is turned down where it stands out by 6 dB
   event     the same for the distinct sound. 0 = kept, 20 = as good as gone
   clarity   ESTOI against the dry voice (scenes without a distinct sound)
@@ -70,7 +71,7 @@ FRAME = 512
 FLOOR = 40.0  # dB; more than this counts as this
 SAMPLES = {("fresh", -3), ("all", -3), ("all", 5), ("all+event", 5)}  # the first scene of each
 BEFORE_TOO = ("clarity", "snr", "si_sdr")  # the others already compare with the untouched sound
-SHOWN = {"noise": 1, "voice": 1, "event": 1, "clarity": 3, "snr": 1, "si_sdr": 1, "chirps": 2, "steady": 1}
+SHOWN = {"noise": 1, "noise_a": 1, "voice": 1, "event": 1, "clarity": 3, "snr": 1, "si_sdr": 1, "chirps": 2, "steady": 1}
 
 
 def make_scenes(folder, count, cfg, seed):
@@ -94,6 +95,13 @@ def make_scenes(folder, count, cfg, seed):
 def spectrum(wav):
     frames = np.lib.stride_tricks.sliding_window_view(wav, FRAME)[::FRAME // 2]
     return np.fft.rfft(frames * np.hanning(FRAME), axis=1)[:, 1:]
+
+
+def a_curve(f):
+    """How much the power at f Hz counts with A-weighting (IEC 61672), 1 at 1 kHz."""
+    f2 = np.asarray(f, float) ** 2
+    gain = 12194 ** 2 * f2 ** 2 / ((f2 + 20.6 ** 2) * np.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2))
+    return (gain * 10 ** (2.0 / 20)) ** 2
 
 
 def lowered(before, after):
@@ -120,7 +128,9 @@ def score(heard, voice, event, out, sr):
     pv, pe, pn, po = (abs(x) ** 2 for x in (v, e, n, o))
     ahead = 10 ** (STANDS_OUT / 10)
     at_noise, at_voice, at_event = pn > pv + pe, pv > ahead * (pe + pn), pe > ahead * (pv + pn)
-    row = {"noise": lowered(pn[at_noise].sum(), (abs(o - v - e) ** 2)[at_noise].sum()),
+    left, heard_a = abs(o - v - e) ** 2 * at_noise, a_curve(np.arange(1, pn.shape[1] + 1) * sr / FRAME)
+    row = {"noise": lowered(pn[at_noise].sum(), left.sum()),
+           "noise_a": lowered((pn * at_noise * heard_a).sum(), (left * heard_a).sum()),
            "voice": lowered(pv[at_voice].sum(), po[at_voice].sum()) if at_voice.any() else np.nan,
            "snr": float(10 * np.log10((target @ target) / ((out - target) @ (out - target) + 1e-9))),
            "si_sdr": si_sdr(target, out), "event": np.nan, "clarity": np.nan}
@@ -212,7 +222,7 @@ def write_record(args, name, path, results):
               "scored": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "test": {"seed": args.seed, "scenes_per_cell": args.count, "set": args.set},
               "goals": {"noise": "at least 20"},
-              "higher is better": ["noise", "clarity", "snr", "si_sdr", "steady"],
+              "higher is better": ["noise", "noise_a", "clarity", "snr", "si_sdr", "steady"],
               "closer to 0 is better": ["voice", "event", "chirps"],
               "without_model": without, "with_model": with_it, "improvement": better}
     (args.records / f"{name}.json").write_text(json.dumps(record, indent=1))
