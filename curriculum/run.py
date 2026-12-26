@@ -11,12 +11,13 @@ Run it again after a cut: finished stages are skipped, and the unfinished one
 carries on after its last round. The recordings go to WORK; the same ones are
 made again if they are gone.
 
-  .venv/bin/python -m curriculum.run WORK RESULTS --name three_mics
+  .venv/bin/python -m curriculum.run WORK RESULTS --name triangle
 
 --direct skips the first stages and trains as many steps on the last one, to
 see what the stages are good for.
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+TRIANGLE = "[0, [9.27, 5.35, 0], [9.27, -5.35, 0]]"  # 10.7 mm sides, upright along the head, the first one in front
 VOICES = ("1_white/speech", "test/speech_fresh")
 
 
@@ -84,8 +86,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("work", type=Path, help="Folder for the sounds and the recordings (12 GB).")
     ap.add_argument("results", type=Path, help="Folder for what is worth keeping.")
-    ap.add_argument("--name", default="three_mics", help="This training's folder in RESULTS.")
-    ap.add_argument("--places", default="0,10.7,21.4", help="mm each microphone is behind the first, comma separated.")
+    ap.add_argument("--name", default="triangle", help="This training's folder in RESULTS.")
+    ap.add_argument("--places", default=TRIANGLE, help="mm from the first microphone, one per microphone: how far "
+                    "behind it (away from the talker), or [behind, up, out from the head].")
     ap.add_argument("--mics", help="Numbers of the microphones to listen to, if not all.")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--direct", action="store_true")
@@ -96,7 +99,7 @@ def main():
     work, results = args.work.resolve(), args.results.resolve()
     out = results / args.name
     out.mkdir(parents=True, exist_ok=True)
-    places = [float(p) / 1000 for p in args.places.split(",")]
+    places = [[mm / 1000 for mm in p] if isinstance(p, list) else p / 1000 for p in json.loads(args.places)]
     mics = [int(m) for m in args.mics.split(",")] if args.mics else list(range(len(places)))
     plan = tomllib.loads((HERE / "stages.toml").read_text())
     stages = direct(plan["stage"]) if args.direct else plan["stage"]

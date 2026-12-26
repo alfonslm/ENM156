@@ -58,6 +58,9 @@ SETS = {  # speech, noise, distinct sounds
     "all": ("test/speech", "test/noise_all", None),
     "all+event": ("test/speech", "test/noise_all", "test/events"),
     "seen": ("4_all/speech", "4_all/noise", None)}
+# The microphones in every test scene: today's row, and the 10.7 mm triangle (front corner = the row's first). A model gets
+# those it was trained with, so models with either are scored on the same scenes
+PLACES = [0.0, 0.00535, 0.0107, 0.0214, [0.00927, 0.00535, 0.0], [0.00927, -0.00535, 0.0]]
 LEVELS = (-3, 5, 15)
 STANDS_OUT = 6.0  # dB
 FRAME = 512
@@ -138,8 +141,12 @@ def main():
     for given in args.model:
         name, _, path = given.rpartition("=")
         loaded[name or Path(path).parent.name] = (path, *load_checkpoint(path, cfg, device))
-    usual = cfg["scene"]["places"]
-    cfg["scene"]["places"] = usual + sorted({p for _, _, own in loaded.values() for p in listens_at(own)} - set(usual))
+    everywhere = [position(p) for p in PLACES]
+    others = {p for _, _, own in loaded.values() for p in listens_at(own)} - set(everywhere)
+    everywhere += sorted(others)
+    if others:
+        print(f"Microphones at other places than usual, {sorted(others)}: these scenes aren't quite the usual ones")
+    cfg["scene"]["places"] = [list(p) for p in everywhere]
     sr = cfg["data"]["sample_rate"]
     scenes = make_scenes(args.folder, args.count, cfg, args.seed)
     results = {}
@@ -152,7 +159,7 @@ def main():
         judge("untouched", [s[2][:, 0] for s in scenes])
         for name, (path, model, own) in loaded.items():
             model.eval()
-            mics = [cfg["scene"]["places"].index(p) for p in listens_at(own)]
+            mics = [everywhere.index(p) for p in listens_at(own)]
             with torch.no_grad():
                 outputs = [enhance(model, torch.from_numpy(s[2].T[mics].copy()).to(device), own).cpu().numpy()
                            for s in scenes]
@@ -162,8 +169,12 @@ def main():
 
 
 def listens_at(own):
-    """m each of a model's microphones is behind the first."""
-    return [own["scene"]["places"][m] for m in own["twomic"]["mics"]]
+    return [position(own["scene"]["places"][m]) for m in own["twomic"]["mics"]]
+
+
+def position(place):
+    """m behind, above and out from the first microphone, to the micrometre."""
+    return tuple(round(float(x), 6) for x in (place if isinstance(place, (list, tuple)) else (place, 0, 0)))
 
 
 def means(rows):

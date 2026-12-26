@@ -1,7 +1,7 @@
 # Training from easy sounds to hard ones
 
-Trains one small model (`twomic/`'s TCN, 1.7 M weights, 8 ms delay, three microphones) in
-stages, each from the model of the one before:
+Trains one small model (`twomic/`'s TCN, 1.7 M weights, 8 ms delay, three microphones in
+a 10.7 mm triangle) in stages, each from the model of the one before:
 
 | Stage | Voices | Noise |
 |---|---|---|
@@ -32,13 +32,14 @@ It measures steadiness only: a constant horn or siren counts as noise.
 
 ```bash
 .venv/bin/pip install piper-tts kokoro-onnx
-.venv/bin/python -m curriculum.run data/from_easy runs/from_easy --name three_mics
+.venv/bin/python -m curriculum.run data/from_easy runs/from_easy --name triangle
 .venv/bin/python curriculum/tests/test_curriculum.py      # no dataset
 ```
 
 Or [`train_on_colab.ipynb` in Colab](https://colab.research.google.com/github/alfonslm/ENM156-fork/blob/main/curriculum/train_on_colab.ipynb).
 The microphones' places are one setting (`--places`, `PLACES` in the notebook); the
-recordings are made for them.
+recordings are made for them. The test scenes hold the triangle and the 21.4 mm row
+of the older models at once, so both are scored on the same scenes.
 
 ## Scores
 
