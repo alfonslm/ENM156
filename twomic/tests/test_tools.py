@@ -8,6 +8,7 @@ WAV file. No dataset is needed.
 import contextlib
 import io
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -18,10 +19,10 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser.make_mixtures import ParquetWriter  # noqa: E402
-from twomic import denoise, evaluate, make_scenes  # noqa: E402
+from twomic import denoise, evaluate, get_dns4, make_scenes, words  # noqa: E402
 from twomic.model import load_checkpoint, make_model  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
-from twomic.train import evaluate_loss, load_scenes, stack_scenes, train  # noqa: E402
+from twomic.train import Loss, load_scenes, train, validate, with_target  # noqa: E402
 
 SR = 16000
 CPU = torch.device("cpu")
@@ -72,7 +73,7 @@ def scenes_from_wavs(tmp, rng):
     noisy, sr = sf.read(io.BytesIO(train_rows[0]["noisy"]["bytes"]))
     clean, _ = sf.read(io.BytesIO(train_rows[0]["clean"]["bytes"]))
     return ((len(train_rows), len(val_rows), len(test_rows)) == (12, 4, 3) and sr == SR
-            and noisy.shape == (SR, 2) and clean.shape == (SR,)
+            and noisy.shape == (SR, 4) and clean.shape == (SR,)
             and {r["speaker"] for r in train_rows} == {"p1", "p2", "p3"} and {r["speaker"] for r in val_rows} == {"p4"}
             and -5 <= train_rows[0]["snr"] <= 15
             # never adds to a folder that has the split already
@@ -105,19 +106,18 @@ def scenes_from_voicebank(tmp, rng):
 def training(tmp, rng):
     """It learns, and leaves a model that loads with its settings."""
     cfg = load_settings([f"twomic.scenes_dir={tmp / 'scenes'}", f"twomic.output_dir={tmp / 'run'}",
-                         "model.output=mask", "model.hidden=[32]", "train.epochs=6", "train.crop_frames=20",
-                         "train.batch_size=200", "train.seed=0", "train.warmup_steps=0",  # there are only some 40 batches
-                         "data.device=cpu"])
+                         "model.output=mask", "model.hidden=[32]", "train.epochs=15", "pesq.batch_size=2",
+                         "pesq.crop_seconds=0.9", "twomic.frame_scale=0.03", "train.lr=0.01", "train.warmup_steps=0", "data.device=cpu"])
     out, err = sys.stdout, sys.stderr
     try:
         quietly(train, cfg)
     finally:
         sys.stdout, sys.stderr = out, err  # train() copies them to its log
-    val = stack_scenes(load_scenes(cfg, "val", 0), cfg, CPU)
+    val, criterion = with_target(load_scenes(cfg, "val", 0, only_used=True), cfg), Loss(cfg, CPU)
     model, stored = load_checkpoint(tmp / "run" / "model.pt", load_settings(), CPU)
     torch.manual_seed(0)
-    before = evaluate_loss(make_model(cfg), val, cfg, CPU)
-    return evaluate_loss(model, val, stored, CPU) < 0.8 * before and "val_loss" in (tmp / "run" / "log.txt").read_text()
+    before, after = (validate(m, val, criterion, CPU) for m in (make_model(cfg), model))
+    return after < 0.9 * before and stored["twomic"]["mics"] == [0, 2] and "val_loss" in (tmp / "run" / "log.txt").read_text()
 
 
 def scoring(tmp, rng):
@@ -135,7 +135,25 @@ def scoring(tmp, rng):
     (noisy, model) = results.values()
     return same["error"] == 0 < perfect["error"] and same["si_sdr"] > 60 and (
         abs(loud["snr"] + 3) < 0.01) and model["error"] < noisy["error"] and (
-        "noisy" in out.getvalue())
+        {"estoi", "estoi_p", "snr_p", "pesq"} <= set(model) and "noisy" in out.getvalue())
+
+
+def counting_words(tmp, rng):
+    """Compared word by word; and the whole script, with a recognizer that calls out how loud it is."""
+    def loudness(name, device):
+        return lambda wav: "One, two three!" if abs(wav).max() > 0 else ""
+
+    truth = words.words_of("The cat, sat on THE mat.")
+    counts = words.compare(truth, words.words_of("the bat sat the mat today"))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        shares = words.main(["--model", str(tmp / "run" / "model.pt"), "--json", str(tmp / "words.json"),
+                             "--set", f"twomic.scenes_dir={tmp / 'scenes'}", "--set", "data.device=cpu"], loudness)
+    return (counts == {"right": 4, "wrong": 1, "invented": 1, "missing": 1}
+            and words.compare([], ["a"]) == {"right": 0, "wrong": 0, "invented": 1, "missing": 0}
+            and words.compare(["a", "b"], []) == {"right": 0, "wrong": 0, "invented": 0, "missing": 2}
+            and [s["right"] for s in shares.values()] == [1, 1] and "9 words" in out.getvalue()
+            and (tmp / "words.json").exists())
 
 
 def denoising_a_file(tmp, rng):
@@ -146,7 +164,34 @@ def denoising_a_file(tmp, rng):
     quietly(denoise.main, [str(tmp / "two.wav"), str(tmp / "out.wav"), *model])
     out, sr = sf.read(tmp / "out.wav")
     return (sr == SR and out.shape == (16003,) and 0 < abs(out).max()
-            and refused(denoise.main, [str(tmp / "one.wav"), str(tmp / "x.wav"), *model], says="two"))
+            and refused(denoise.main, [str(tmp / "one.wav"), str(tmp / "x.wav"), *model], says="microphone"))
+
+
+def dns4_part(tmp, rng):
+    """The start of an archive, cut off in the middle: whole recordings come out, and make scenes."""
+    folders = {}
+    for kind, name in (("speech", "clean/book_1_chp_2_reader_{:05d}_0.wav"), ("noise", "noise/{}.wav")):
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:bz2") as tar:
+            for n in range(60):
+                sound = 0.05 * rng.normal(size=6 * SR) if kind == "noise" else speech(rng, 6) + 1e-3 * rng.normal(size=6 * SR)
+                wav = io.BytesIO()
+                sf.write(wav, np.repeat(sound, 3), 3 * SR, format="WAV", subtype="PCM_16")
+                member = tarfile.TarInfo(name.format(n % 6))
+                member.size = len(wav.getvalue())
+                tar.addfile(member, io.BytesIO(wav.getvalue()))
+        folders[kind] = tmp / "dns4" / kind
+        folders[kind].mkdir(parents=True)
+        part = packed.getvalue()[:len(packed.getvalue()) * 3 // 4]
+        count, _ = get_dns4.save(io.BytesIO(part), kind, "part", folders[kind])
+        if not 40 <= count <= 45:
+            return False
+    get_dns4.join_held_out(folders["noise"])
+    quietly(make_scenes.main, [str(tmp / "dns4" / "scenes"), "train", "--count", "4", "--val-count", "2", "--val-speakers", "1",
+                               "--speech", str(folders["speech"]), "--noise", str(folders["noise"]), "--set", "scene.seconds=1.5"])
+    names = {path.name.split("_")[0] for path in folders["speech"].iterdir()}
+    return (names == {f"{n:05d}" for n in range(6)} and len(rows(tmp / "dns4" / "scenes", "val")) == 2
+            and [p.name for p in folders["noise"].glob("joined*")] == ["joined_000.wav"])
 
 
 def mono_data_refused(tmp, rng):
@@ -160,12 +205,15 @@ CHECKS = {  # in this order: later ones use what earlier ones made
     "scenes from VoiceBank's files": scenes_from_voicebank,
     "training learns and saves a model": training,
     "scoring": scoring,
+    "counting right and wrong words": counting_words,
     "denoising a WAV file": denoising_a_file,
+    "scenes from a part of DNS-4": dns4_part,
     "refused: one-microphone data, empty folder": mono_data_refused,
 }
 
 
 def main():
+    torch.set_num_threads(1)  # the batches are tiny: more threads mostly wait for each other
     rng, failed = np.random.default_rng(0), False
     with tempfile.TemporaryDirectory() as tmp:
         for name, check in CHECKS.items():
