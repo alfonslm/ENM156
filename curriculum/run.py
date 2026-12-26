@@ -38,7 +38,8 @@ SAVE_EVERY = 180  # s
 
 
 def command(module, *args):
-    env = os.environ | {"PYTHONPATH": str(REPO / "src"), "PYTHONUNBUFFERED": "1"}
+    env = os.environ | {"PYTHONPATH": str(REPO / "src"), "PYTHONUNBUFFERED": "1",
+                        "OPENBLAS_NUM_THREADS": "1"}  # the hum filter's many tiny steps are up to 300 times slower with more
     return subprocess.Popen([sys.executable, "-m", module, *map(str, args)], cwd=REPO, env=env)
 
 
@@ -75,7 +76,7 @@ def make_sounds(work, results):
         if (sounds / "split.txt").exists() and (sounds / "split.txt").read_text() == VERSION:
             return sounds
         print("The split of distinct sounds has changed: cutting them anew", flush=True)
-        for name in ("4_all", "6_distinct", "7_hums"):
+        for name in ("4_all", "6_distinct", "7_hums", "8_gate"):
             shutil.rmtree(work / "scenes" / name, ignore_errors=True)
     saved = set()
     for path in sorted(kept.glob("*.tar")):

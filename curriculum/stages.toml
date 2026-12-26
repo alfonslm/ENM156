@@ -44,3 +44,11 @@ scenes = 4000
 epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[5,15]", "scene.event_share=0.8"]
 training = ["twomic.hum_filter=true"] # twomic/hum.py takes steady hums out before the model
+
+[stage.8_gate] # a voice closes the gate on distinct sounds it covers. voice_gate = 8 dB is a first value that may change: a faint siren goes too while
+# someone talks. 0 switches it off. Distinct sounds are quieter here than before, or nothing would be covered
+sounds = "7_hums"
+scenes = 4000
+epochs = 10
+recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.05", "scene.event_level=[-15,15]", "scene.event_share=0.8", "scene.voice_gate=8"]
+training = ["twomic.hum_filter=true"]
