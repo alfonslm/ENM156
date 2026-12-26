@@ -1,6 +1,7 @@
 # The stages curriculum/run.py trains, from easy to hard. scenes: recordings of 4 s to make; epochs: rounds over
 # them; recordings: settings of twomic/make_scenes.py; training: more settings of twomic/train.py. Their speech and
-# noise are the folders of get_sounds.py with the same name, or the one in `sounds`
+# noise are the folders of get_sounds.py with the same name, or the one in `sounds`. target: raise it by one when what a
+# model should give changes; hours of training with an older one count less in the records (1 if not given)
 
 [model]
 # The goal is at most 8 ms of delay in total. A frame delays the sound by its own length, and computing it comes on
@@ -49,6 +50,7 @@ training = ["twomic.hum_filter=true"] # twomic/hum.py takes steady hums out befo
 # quiet body is brought out. voice_gate (dB, 0 = off) and body_ratio (1 = off) are first values that may change.
 # Distinct sounds are quieter here than before, or nothing would be covered. In 1 of 5 recordings nobody talks
 sounds = "7_hums"
+target = 2
 scenes = 4000
 epochs = 10
 recordings = ["scene.snr=[-8,20]", "scene.noise_only_share=0.2", "scene.event_level=[-15,15]", "scene.event_share=0.8", "scene.voice_gate=8", "scene.body_ratio=2"]

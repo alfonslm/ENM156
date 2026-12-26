@@ -152,8 +152,8 @@ def scores_make_sense():
 
 
 def earlier_hours_count_less():
-    real, counted = hours([900, 900, 1800])  # 1, 1 and 2 hours of 4 s scenes
-    return abs(real - 4) < 1e-9 and abs(counted - 3.6) < 1e-9
+    real, counted = hours([{"scenes": 900}, {"scenes": 900, "target": 2}, {"scenes": 1800, "target": 2}])  # 1, 1, 2 h
+    return abs(real - 4) < 1e-9 and abs(counted - 3.25) < 1e-9
 
 
 if __name__ == "__main__":

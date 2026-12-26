@@ -35,7 +35,8 @@ REPO = HERE.parent
 TRIANGLE = "[0, [9.27, 5.35, 0], [9.27, -5.35, 0]]"  # 10.7 mm sides, upright along the head, the first one in front
 VOICES = ("1_white/speech", "test/speech_fresh")
 SAVE_EVERY = 180  # s
-EARLIER = 0.8  # what an hour of any stage before the newest counts, when training hours are compared
+EARLIER, OLD_TARGET = 0.8, 0.45  # what an hour of a stage before the newest counts, when training hours are compared: with
+# the newest one's kind of target (`target` in stages.toml), and with another
 
 
 def command(module, *args):
@@ -110,12 +111,13 @@ def scene_maker(work, sounds, name, stage, places):
                    *sets([f"scene.places={places}", *stage["recordings"]]))
 
 
-def hours(scenes):
-    """(real, counted) hours of recordings a model was trained on. scenes: how many per stage, the newest last. In the
-    second all stages before the newest count EARLIER, since they mostly make it learn faster."""
+def hours(stages):
+    """(real, counted) hours of recordings a model was trained on. stages: those of stages.toml it went through, the
+    newest last. In the second, those before it count less, since they mostly make it learn faster."""
     seconds = tomllib.loads((REPO / "twomic" / "settings.toml").read_text())["scene"]["seconds"]
-    real = [count * seconds / 3600 for count in scenes]
-    return sum(real), real[-1] + EARLIER * sum(real[:-1])
+    *earlier, newest = [(stage["scenes"] * seconds / 3600, stage.get("target", 1)) for stage in stages]
+    return (newest[0] + sum(h for h, _ in earlier),
+            newest[0] + sum(h * (EARLIER if target == newest[1] else OLD_TARGET) for h, target in earlier))
 
 
 def direct(stages):
@@ -179,7 +181,7 @@ def main():
                 f"train.epochs={stage['epochs']}", f"train.seed={args.seed}", *plan["model"]["settings"], *stage.get("training", ()),
                 *args.set])))
         so_far = list(stages)[:list(stages).index(name) + 1]
-        trained = [f"{h:.2f}" for h in hours([stages[s]["scenes"] for s in so_far])]
+        trained = [f"{h:.2f}" for h in hours([stages[s] for s in so_far])]
         if not (out / "records" / f"{args.name}_{name}.json").exists():
             finish(command("curriculum.score", sounds, "--model", f"{args.name}_{name}={model}", "--records", out / "records",
                            "--samples", out / "samples",

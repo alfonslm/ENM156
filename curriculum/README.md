@@ -71,7 +71,8 @@ The table shows clarity, SNR and SI-SDR before and after the model. `--samples s
 also saves a few scenes as separate `-dry.wav`, `-before.wav` and `-after.wav` files.
 
 Each record also gives the hours of recordings behind the model (`training_hours`): `real` is all of them, `counted`
-is the newest stage's plus 80 % of all earlier ones', because those mostly make it learn faster. Rounds over the same
+is the newest stage's plus 80 % of all earlier ones', because those mostly make it learn faster, or
+45 % of those from before the target changed (stage 8's gate and compression, `target` in `stages.toml`). Rounds over the same
 recordings aren't counted again.
 
 How loud a clip sounds is a separate report: `python -m curriculum.loudness before.wav after.wav` prints the plain dB,
