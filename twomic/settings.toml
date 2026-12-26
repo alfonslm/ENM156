@@ -41,7 +41,7 @@ resume = false # true: carry on a training that was cut off from its last finish
 # a room, picked up by microphones in a line. Pairs are ranges, drawn anew per scene
 seconds = 4.0
 places = [0.0, 0.00535, 0.0107, 0.0214] # m each microphone is behind the first, away from the talker; must be the
-                 # real ones' places. A model can listen to some of them only (twomic.mics). 0.0107 is half a sample
+                 # real ones' places. Not in a line: [behind, up, out from the head] instead of a number. A model can listen to some of them only (twomic.mics). 0.0107 is half a sample
                  # of travel time at 16 kHz; above 0.0214 the direction gets ambiguous near 8 kHz
 talker_angle = 20 # degrees the talker may be off the line through the microphones (microphone 0 is the nearest)
 talker_distance = [0.3, 1.5] # m
