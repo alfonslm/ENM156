@@ -153,7 +153,10 @@ def not_in_a_line():
             ok = False
         except SystemExit:
             pass
-    return ok
+    cfg = load_settings(["scene.places=[0, [0.01, 0.006, 0], 0.02]"])
+    noise = np.random.default_rng(2).normal(size=9 * SR)
+    noisy, _, _ = make_scene(noise[:SR], NoisePool({"n": noise}), cfg, np.random.default_rng(3))
+    return ok and noisy.shape == (SR, 3)
 
 
 def bad_setting():
