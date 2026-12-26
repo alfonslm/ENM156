@@ -46,6 +46,7 @@ also has distinct sounds are therefore left out of the training's noise, but not
 .venv/bin/pip install "piper-tts>=1.9" kokoro-onnx
 .venv/bin/python -m curriculum.run data/from_easy runs/from_easy --name triangle
 .venv/bin/python curriculum/tests/test_curriculum.py      # no dataset
+.venv/bin/python curriculum/tests/test_loudness.py        # no dataset
 ```
 
 Or [`train_on_colab.ipynb` in Colab](https://colab.research.google.com/github/alfonslm/ENM156-fork/blob/main/curriculum/train_on_colab.ipynb).
@@ -67,6 +68,10 @@ of the older models at once, so both are scored on the same scenes.
 Any one-ear model can be scored: `python -m curriculum.score SOUNDS --model NAME=model.pt --records records/`.
 The table shows clarity, SNR and SI-SDR before and after the model. `--samples samples/`
 also saves a few scenes as separate `-dry.wav`, `-before.wav` and `-after.wav` files.
+
+How loud a clip sounds is a separate report: `python -m curriculum.loudness before.wav after.wav` prints the plain dB,
+LUFS and a speech-tilted LUFS side by side. The tilt is ours, not a standard; the file explains it. None of the three is
+used in training.
 
 ## Goals
 

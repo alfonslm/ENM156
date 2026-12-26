@@ -68,6 +68,7 @@ for t in twomic/tests/test_*.py; do .venv/bin/python "$t" || break; done
 for t in stereo/tests/test_*.py; do .venv/bin/python "$t" || break; done
 .venv/bin/python overnight/tests/test_worker.py
 .venv/bin/python curriculum/tests/test_curriculum.py
+.venv/bin/python curriculum/tests/test_loudness.py
 
 # The exporter and the golden vectors, against src/denoiser/
 .venv/bin/python plugin/tools/check_roundtrip.py && .venv/bin/python plugin/tools/check_golden.py
