@@ -119,6 +119,9 @@ that was trained without the filter: on 8 made-up hums the SNR went from 1.0 to
 6.1 dB and the clarity (ESTOI) from 0.646 to 0.748; on 90 mixed noises and 32
 traffic recordings nothing changed by more than 0.2 dB on average. In Python it
 takes about 4 % of the sound's length to compute.
+On a busy machine, set `OPENBLAS_NUM_THREADS=1` when you use a model with the
+filter: several threads on its small matrices can take minutes for one
+recording. Filtering the training scenes does this by itself.
 
 For a hard test, such as speech at -3 dB in two to four mixed noises, make
 scenes with `--set scene.snr=[-3,-3] --set scene.point_noises=[1,3]`.

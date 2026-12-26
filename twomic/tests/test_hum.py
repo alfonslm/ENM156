@@ -6,12 +6,14 @@ filter, and that training and use hear the same.
 
   .venv/bin/python twomic/tests/test_hum.py
 """
+import os
 import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
-import torch
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # several threads crawl on small matrices on a busy machine
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from twomic.hum import filter_scenes, one_scene, remove_hum  # noqa: E402
