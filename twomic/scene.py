@@ -181,13 +181,18 @@ def imperfect(wav, gain_db, phase_deg):
 
 
 def add_event(event, level, room, mics, rt60, sr, length, rng):
-    """(microphones, length): a distinct sound at a random place and time, whose
-    loudest 0.1 s has the power `level` at microphone 0."""
-    wav, start = np.zeros(length), rng.integers(max(1, length - len(event)))
-    wav[start:start + len(event)] = event[:length]
-    heard = played(wav, room_response(room, place(room, 0.3, rng), mics, rt60, sr, rng))
+    """Two (microphones, length): the part to keep of a distinct sound at a random
+    place and time, and its noise-like part. The loudest 0.1 s of both together has
+    the power `level` at microphone 0. event: (samples,), or (samples, 2) with the parts."""
+    parts = event.reshape(len(event), -1)[:length]
+    wavs, start = np.zeros((2, length)), rng.integers(max(1, length - len(parts)))
+    wavs[:parts.shape[1], start:start + len(parts)] = parts.T
+    response = room_response(room, place(room, 0.3, rng), mics, rt60, sr, rng)
+    kept, splash = played(wavs[0], response), played(wavs[1], response)
     n = round(0.1 * sr)
-    return heard * np.sqrt(level / ((heard[0, :length // n * n].reshape(-1, n) ** 2).mean(1).max() + 1e-12))
+    loudest = ((kept + splash)[0, :length // n * n].reshape(-1, n) ** 2).mean(1).max()
+    gain = np.sqrt(level / (loudest + 1e-12))
+    return kept * gain, splash * gain
 
 
 def make_scene(speech, pool, cfg, rng, event=None):
@@ -201,7 +206,7 @@ def make_scene(speech, pool, cfg, rng, event=None):
 def scene_parts(speech, pool, cfg, rng, event=None):
     """One scene around a mono speech clip. Returns the microphones' signals
     (samples, microphones), the clean talker at microphone 0 with its echoes (a
-    model removes noise, not the room), the distinct sound there, and what was drawn."""
+    model removes noise, not the room), the part to keep of the distinct sound there, and what was drawn."""
     s, sr, length = cfg["scene"], cfg["data"]["sample_rate"], len(speech)
     room = rng.uniform(s["room_min"], s["room_max"])
     rt60 = rng.uniform(*s["rt60"])
@@ -223,8 +228,9 @@ def scene_parts(speech, pool, cfg, rng, event=None):
     wanted = voice
     if event is not None:
         louder = max(active_power(voice[0], sr), (noise[0] ** 2).mean())
-        wanted = voice + add_event(event, louder * 10 ** (rng.uniform(*s["event_level"]) / 10), room, mics, rt60, sr,
-                                   length, rng)
+        kept, splash = add_event(event, louder * 10 ** (rng.uniform(*s["event_level"]) / 10), room, mics, rt60, sr,
+                                 length, rng)
+        wanted, noise = voice + kept, noise + splash
     heard, gains_db = wanted + noise, []
     for other in range(1, len(heard)):
         gains_db.append(rng.normal(0, s["mic_gain_db"]))

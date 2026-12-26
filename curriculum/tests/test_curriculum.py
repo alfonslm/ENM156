@@ -14,6 +14,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("",
 from curriculum.get_sounds import coloured, event  # noqa: E402
 from curriculum.noisiness import background_ratio, noisiness  # noqa: E402
 from curriculum.score import FLOOR, score  # noqa: E402
+from curriculum.split import split  # noqa: E402
 from twomic.scene import NoisePool, make_scene, scene_parts  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 
@@ -56,6 +57,25 @@ def event_is_cut_out():
     return 0.2 * SR < len(event(wav)) <= 2.6 * SR and abs(event(wav)).max() > 0.5
 
 
+def splash_is_split_off():
+    t = np.arange(2 * SR) / SR
+    knock = np.where(t < 0.0025, 3.0, 0.0)
+    ring, splash = clang(2.0), 0.5 * rng.normal(size=2 * SR) * np.exp(-6 * t)
+    kept, rest = split(ring + knock + splash, SR)
+    shares = np.linalg.lstsq(np.stack([ring, knock, splash], 1), kept, rcond=None)[0]
+    return np.allclose(kept + rest, ring + knock + splash, atol=1e-5) and min(shares[:2]) > 0.85 and shares[2] < 0.4
+
+
+def splash_is_noise_in_a_scene():
+    cfg, pool = scene()
+    ring, splash = clang(), 0.3 * rng.normal(size=SR)
+    both = scene_parts(talk(), pool, cfg, np.random.default_rng(2), np.stack([ring, splash], 1))
+    ring_only = scene_parts(talk(), pool, cfg, np.random.default_rng(2), ring)
+    a, b = both[2] / abs(both[2]).max(), ring_only[2] / abs(ring_only[2]).max()
+    return np.allclose(a, b) and ((both[0][:, 0] - both[1] - both[2]) ** 2).sum() > ((ring_only[0][:, 0] - ring_only[1]
+                                                                                     - ring_only[2]) ** 2).sum()
+
+
 def scene(**changes):
     cfg = load_settings()
     cfg["scene"].update(snr=[0, 0], **changes)
@@ -86,7 +106,7 @@ def scores_make_sense():
 
 
 if __name__ == "__main__":
-    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out,
+    checks = (steady_noise_is_noise, clang_is_not, turning_down_changes_no_ratio, event_is_cut_out, splash_is_split_off, splash_is_noise_in_a_scene,
               target_holds_the_event, scores_make_sense)
     results = {check.__name__: bool(check()) for check in checks}
     for name, ok in results.items():

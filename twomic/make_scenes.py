@@ -36,11 +36,11 @@ AT_ONCE = 40  # utterances of a speaker read at a time
 JOINED = 60  # s of each of VoiceBank's noise types, joined from its short pieces
 
 
-def read_wav(path, sr):
+def read_wav(path, sr, channels=False):
     wav, file_sr = sf.read(path, dtype="float32")
     if file_sr != sr:
         raise SystemExit(f"{path}: {file_sr} Hz, expected {sr} Hz")
-    return wav if wav.ndim == 1 else wav[:, 0]
+    return wav if wav.ndim == 1 or channels else wav[:, 0]
 
 
 def wav_files(folder):
@@ -104,8 +104,9 @@ def endless_speech(speakers, length, sr, rng, cfg):
 
 
 def event_files(folder, val_share, sr):
-    """(train, validation) distinct sounds: every so many files are validation only."""
-    clips = [(path.stem, read_wav(path, sr)) for path in wav_files(folder)]
+    """(train, validation) distinct sounds: every so many files are validation only. A second channel is a
+    sound's noise-like part, which a model should remove."""
+    clips = [(path.stem, read_wav(path, sr, channels=True)) for path in wav_files(folder)]
     every = round(1 / val_share) if val_share else 0
     val = clips[::every] if every else []
     return [clip for i, clip in enumerate(clips) if not every or i % every], val
@@ -137,7 +138,8 @@ def main(argv=None):
     ap.add_argument("--count", type=int, required=True, help="Scenes to make.")
     ap.add_argument("--speech", help="Folder of WAV files with clean speech.")
     ap.add_argument("--noise", help="Folder of WAV files with noise.")
-    ap.add_argument("--events", help="Folder of WAV files with distinct sounds a model should keep, for scene.event_share "
+    ap.add_argument("--events", help="Folder of WAV files with distinct sounds a model should keep (a second channel holds "
+                    "their noise-like part, if any), for scene.event_share "
                     "of the scenes.")
     ap.add_argument("--val-count", type=int, default=200, help="train: validation scenes to make as well.")
     ap.add_argument("--val-speakers", type=int, default=4, help="train: speakers kept for validation.")

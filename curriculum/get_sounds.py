@@ -7,7 +7,8 @@ folder of speech and one of noise for twomic/make_scenes.py:
   3_steady   recorded voices and as many made-up ones; the same noise and
              recordings that are mostly noise, traffic among them
   4_all      the same voices, all noise, and events: distinct sounds that are
-             not noise and must stay audible
+             not noise and must stay audible. Two channels: the part to keep, and
+             the noise-like part (split.py), which a model should remove
   test       other voices, noise and events than any stage has, and speech_fresh:
              made-up voices no stage has, reading random lorem ipsum. No model
              can know that by heart
@@ -41,6 +42,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from .noisiness import noisiness
+from .split import split
 
 SR = 16000
 EVENT_TO, STEADY_FROM = 0.3, 0.9
@@ -236,7 +238,7 @@ def main():
             write((test if is_test else everything) / ("noise_all" if is_test else "noise"), name, wav)
         else:
             counts["event"] += 1
-            write((test if is_test else everything) / "events", name, event(read(path)))
+            write((test if is_test else everything) / "events", name, np.stack(split(event(read(path)), SR), 1))
     (out / "noisiness.json").write_text(json.dumps({name: round(score, 3) for _, name, _, score, _ in scored}, indent=1))
     print(counts)
     for folder in sorted(p for p in out.glob("*/*") if p.is_dir() and p.parent != raw):
