@@ -67,6 +67,21 @@ Any one-ear model can be scored: `python -m curriculum.score SOUNDS --model NAME
 The table shows clarity, SNR and SI-SDR before and after the model. `--samples samples/`
 also saves a few scenes as separate `-dry.wav`, `-before.wav` and `-after.wav` files.
 
+## A second output 4 ms later, against rumble
+
+Tried and not worth it. `twomic.late_channels=256` adds a second network of the same size that
+hears the same sound, and whose output plays 4 ms after the 8 ms one and is added to it. One microphone,
+8 ms frames, stages 1 and 2 with 20 more brown noises, one training run each, 60 scenes per noise at -3 dB:
+
+| Noise removed below 600 Hz | regular | both at 8 ms | 8 + 12 ms |
+|---|---|---|---|
+| brown | 10.6 dB | 10.7 dB | 10.8 dB |
+| hums | 3.1 dB | 2.9 dB | 3.1 dB |
+| real noises (not trained on) | 5.5 dB | 5.8 dB | 5.9 dB |
+
+With the late output muted the removal is no worse: it mostly gives back some low voice.
+`rumble.py` makes this comparison, `late_level.py` measures how loud the late output is.
+
 ## Goals
 
 | | Goal | Measured by |

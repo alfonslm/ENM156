@@ -3,7 +3,7 @@ Denoises a WAV file recorded with several microphones, written as 16 kHz mono.
 The channels must be the microphones the model listens to, in the order it
 prints, the one nearest the talker first.
 
-  .venv/bin/python -m twomic.denoise recording.wav denoised.wav --model twomic/models/two_mics_tcn.pt
+  .venv/bin/python -m twomic.denoise recording.wav denoised.wav --model twomic/models/two_mics_8ms.pt
 """
 import argparse
 from math import gcd

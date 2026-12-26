@@ -33,7 +33,48 @@ follow from their neighbours, and a trained network did no better with them.
 
 ## Results
 
-Not measured yet: the models are still being trained.
+**More microphones help, but no model here is good yet**: speech is a little
+clearer than in the untouched sound, and a speech recognizer understands no
+more of it.
+
+Three trained models are in `models/`. All are the TCN of `src/denoiser/`
+(1.7 million weights) at 8 ms of delay, trained the same way on 4,000 simulated
+recordings:
+
+| | `twomic.mics` | places |
+|---|---|---|
+| `one_mic_8ms.pt` | `[0]` | |
+| `two_mics_8ms.pt` | `[0, 2]` | 10.7 mm apart |
+| `three_mics_8ms.pt` | `[0, 2, 3]` | in a line, 10.7 mm apart |
+
+Scores on 200 simulated recordings with speech and noise recordings that
+training didn't use, all at -3 dB (the noise louder than the speech). The scores
+are explained under "Running":
+
+| | ESTOI | SNR | SI-SDR | SNR-sp | pauses | PESQ | words right |
+|---|---|---|---|---|---|---|---|
+| untouched | 0.370 | -3.3 | -3.3 | -5.6 | -1.4 | 1.08 | **32.0 %** |
+| `config.toml`'s defaults, 1 microphone, 32 ms | 0.355 | 3.1 | 0.5 | 1.0 | 12.3 | 1.17 | not counted |
+| one microphone | 0.390 | 2.7 | -0.4 | 0.6 | 12.5 | 1.14 | 18.3 % |
+| two microphones | 0.449 | 3.2 | 0.5 | 1.0 | 13.5 | 1.19 | 27.9 % |
+| three microphones | **0.462** | **3.3** | **0.7** | **1.1** | **14.1** | **1.20** | 31.1 % |
+
+- **The second microphone gives most**: +0.06 ESTOI, against +0.01 for the third.
+  Untouched sound reaches 0.462 at 0 dB, so three microphones are worth
+  about 3 dB of less noise by that score.
+- **Words right** is what Whisper (small.en) wrote down correctly of 2,487 words.
+  Three microphones and the untouched sound can't be told apart there; one and
+  two are worse than doing nothing. Whisper was trained on noisy speech, so
+  people may judge differently, and nobody has been asked.
+- **6 ms instead of 8** costs about 0.003 ESTOI and 0.15 dB SNR.
+- **A third microphone in the centre** of the first two adds almost nothing
+  (0.452).
+- **A triangle**, 10.7 mm on each side and upright along the head, does slightly
+  worse than the 21.4 mm line: 0.443 and 0.444 ESTOI against 0.455 twice, and
+  0.12 dB less SNR (models trained twice each on 3,000 other recordings that hold
+  both layouts, so these don't compare with the table).
+- **In rooms with hard stone walls all of them fail**: untouched sound scores 0.360
+  and the three models 0.315, 0.322 and 0.321. No such room was in the training.
 
 ## Running
 
@@ -41,7 +82,7 @@ From the repository's root, with the setup of the root `README.md`:
 
 ```bash
 # denoise a WAV file with a channel per microphone (any sample rate; written as 16 kHz mono)
-.venv/bin/python -m twomic.denoise recording.wav denoised.wav --model twomic/models/MODEL.pt
+.venv/bin/python -m twomic.denoise recording.wav denoised.wav --model twomic/models/two_mics_8ms.pt
 
 # make scenes: simulated recordings from normal ones
 .venv/bin/python -m twomic.make_scenes data/scenes train --count 4000 --speech speech/ --noise noise/
@@ -151,7 +192,15 @@ microphones:
 
 ## Limits
 
-- **Never tried with real microphones.** All results are on simulated rooms.
+- **Never tried with real microphones.** All results are on simulated rooms,
+  with the microphones in free air: no head, ear or shell.
+- **One training run per model** in the results table. Two runs of the same three
+  microphones differed by 0.001 ESTOI and 0.04 dB SNR at most.
+- **Speech and noise come from MS-SNSD**, a small set. Its test recordings are not
+  its training recordings, but the *kinds* of noise overlap (typing, air
+  conditioning and so on), so a new kind of noise may do worse. The scores can't be
+  compared with those published for N-DNS or VoiceBank-DEMAND.
+- **Far from the goals**: 20 dB SNR would need an ESTOI of about 0.92 on these recordings.
 - Not in the plugin: it treats a stereo track as two separate recordings, and
   `plugin/tools/export.py` doesn't know this input. The one-microphone models
   are normal checkpoints.

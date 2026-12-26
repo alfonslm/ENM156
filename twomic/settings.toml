@@ -10,6 +10,9 @@ direction_bands = 8 # with bands above 0: bands the microphones' time difference
 loop = false # true: the model also hears its own output of the frame before. Adds no delay
 loop_passes = 3 # training with loop: each batch goes through the model 1 to this many times, every time hearing the
                 # output of the time before; that is much faster than frame by frame, which is how it runs afterwards
+late_channels = 0 # above 0: a second network of this many channels hears the same sound, but its output plays later and
+                  # is added to the first one's, for sound that can be predicted, such as low rumble. Needs model.type = "tcn"
+late_frames = 1 # how many hops later: 1 = 4 ms with hop = 64. 0 = at the same time, to compare with
 target = "processed" # what the model is trained towards: "clean", the talker as recorded, or "processed", that
                      # voice made easier to follow (see [target])
 clarity_weight = 1.0 # loss weight of 1 - ESTOI, a measure of how much of the speech is understood; 0 = off

@@ -20,7 +20,7 @@ the clean talker at microphone 0 (higher is better, except for the error):
 
 Models with one microphone, the project's own included, get the first one.
 
-  .venv/bin/python -m twomic.evaluate --model twomic/models/two_mics.pt --model runs/default/model.pt \\
+  .venv/bin/python -m twomic.evaluate --model twomic/models/two_mics_8ms.pt --model runs/default/model.pt \\
       --set twomic.scenes_dir=/path/to/scenes [--json scores.json]
 """
 import argparse
