@@ -84,11 +84,38 @@ def make_model(cfg):
         raise SystemExit("model.filterbank has no phase to compare microphones by; it must be empty here")
     if cfg["twomic"]["loop"] and cfg["twomic"]["bands"]:
         raise SystemExit("twomic.loop doesn't work with twomic.bands")
+    if cfg["twomic"]["late_channels"]:
+        return TwoOutputs(cfg)
     if cfg["twomic"]["bands"]:
         check_bands(cfg)
         return MergedBands(cfg, lambda size: with_inputs(size, cfg))
     return mono.make_model(cfg) if len(mics) == 1 and not cfg["twomic"]["loop"] else (
         with_inputs(n_inputs(cfg), cfg))
+
+
+class TwoOutputs(nn.Module):
+    """The normal network and a second one on the same input, whose output is
+    added twomic.late_frames later (inputs.add_late). Their masks come out side
+    by side, the late one's shifted to the frame it plays in."""
+
+    def __init__(self, cfg):
+        super().__init__()
+        own = cfg["twomic"]
+        if cfg["model"]["type"] != "tcn" or not pipeline.is_complex(cfg) or own["loop"] or own["bands"]:
+            raise SystemExit('twomic.late_channels needs model.type = "tcn" and model.output = "complex_mask", '
+                             "without twomic.loop and twomic.bands")
+        if own["late_frames"] < 0:
+            raise SystemExit("twomic.late_frames can't be negative")
+        self.shift = own["late_frames"]
+        self.first = with_inputs(n_inputs(cfg), cfg)
+        late = copy.deepcopy(cfg)
+        late["tcn"]["channels"] = own["late_channels"]
+        self.late = with_inputs(n_inputs(cfg), late)
+        nn.init.zeros_(self.late.out.bias)  # starts out nearly silent
+
+    def forward(self, x):
+        late = nn.functional.pad(self.late(x), (0, 0, self.shift, 0))[..., :x.shape[-2], :]
+        return torch.cat([self.first(x), late], dim=-1)
 
 
 def with_inputs(size, cfg):
@@ -111,6 +138,9 @@ def describe(cfg):
         one = f"{n_inputs(cfg)} inputs: {one}"
     if own["loop"]:
         one = f"hears its own last frame, {one}"
+    if own["late_channels"]:
+        ms = own["late_frames"] * cfg["stft"]["hop"] / cfg["data"]["sample_rate"] * 1000
+        one += f"; plus a second output {ms:g} ms later, {own['late_channels']} channels"
     if len(own["mics"]) == 1:
         return f"one microphone: {one}"
     places = [cfg["scene"]["places"][m] for m in own["mics"]]
@@ -121,7 +151,7 @@ def describe(cfg):
 def save_checkpoint(model, cfg, path, **info):
     """As the project's, plus the microphones and the scenes the model was trained for."""
     config = {s: cfg[s] for s in MODEL_SECTIONS + ("scene",)} | {
-        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target", "loop")},
+        "twomic": {k: cfg["twomic"][k] for k in ("mics", "bands", "direction_bands", "target", "loop", "late_channels", "late_frames")},
         "data": {"sample_rate": cfg["data"]["sample_rate"]}}
     mono.write_checkpoint({"config": config, "state_dict": model.state_dict(), "info": info}, path)
 
@@ -138,6 +168,7 @@ def load_checkpoint(path, cfg, device):
     if trained_at != cfg["data"]["sample_rate"]:
         raise SystemExit(f"{path} was trained at {trained_at} Hz, configured {cfg['data']['sample_rate']} Hz")
     stored["twomic"].setdefault("loop", False)  # saved before there was one
+    stored["twomic"].setdefault("late_channels", 0)
     if isinstance(stored["twomic"]["mics"], int):  # saved when it was how many, with one spacing
         stored["twomic"]["mics"] = list(range(stored["twomic"]["mics"]))
         stored["scene"]["places"] = [0.0, stored["scene"].pop("spacing")]

@@ -20,7 +20,7 @@ import torch
 import torch.nn.functional as F
 
 from denoiser import pipeline
-from denoiser.features import analysis, compress, synthesis, to_frames
+from denoiser.features import analysis, compress, from_frames, magnitude, synthesis, to_frames
 from denoiser.nets import TCN
 
 
@@ -102,10 +102,34 @@ class Stepper:
         return y.reshape(*x.shape[:-1], y.shape[-1])
 
 
+def add_late(pred, x, spec, cfg):
+    """model.TwoOutputs' masks -> the spectra (..., F, T) of both outputs, to be added. The late
+    mask was made from the frame twomic.late_frames ago and works on that
+    frame's spectrum, so adding them here is the same as playing the second
+    sound that much later. It isn't compressed: near silence, where the late
+    output starts, a compressed one would hardly learn."""
+    first, late = pred.chunk(2, dim=-1)
+    shift = cfg["twomic"]["late_frames"]
+    heard = F.pad(spec, (shift, 0))[..., :spec.shape[-1]]
+    mask = pipeline.bound_mask(late, cfg["model"]["mask_bound"])
+    return pipeline.output_spec(first, x, spec, cfg), from_frames(mask) * heard
+
+
+def sum_loss(out, target, cfg):
+    """pipeline.loss_fn for a finished spectrum: only the sum is judged."""
+    est = to_frames(out * (out.real ** 2 + out.imag ** 2 + 1e-8) ** ((cfg["model"]["compress"] - 1) / 2))
+    w = cfg["model"]["mag_weight"]
+    return (1 - w) * F.mse_loss(est, target) + w * F.mse_loss(magnitude(est), magnitude(target))
+
+
 def run_model(model, wavs, cfg):
     """Noisy (..., mics, samples) -> microphone 0 denoised (..., samples), and
-    the model's output and input frames, for the frame loss."""
+    the model's output and input frames, for the frame loss. With
+    twomic.late_channels the finished spectrum instead of the output frames."""
     spec, x = features(wavs, cfg)
+    if cfg["twomic"]["late_channels"]:
+        out = sum(add_late(model(x), x, spec, cfg))
+        return synthesis(out, cfg["stft"], wavs.shape[-1]), out, x
     if not cfg["twomic"]["loop"]:
         pred = model(x)
     elif model.training:

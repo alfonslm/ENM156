@@ -18,7 +18,8 @@ import torch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("", "src")]
 from denoiser import model as mono_model, pipeline  # noqa: E402
-from twomic.inputs import enhance, features, frame_by_frame, n_inputs, own_frames, passes  # noqa: E402
+from denoiser.features import synthesis  # noqa: E402
+from twomic.inputs import add_late, enhance, features, frame_by_frame, n_inputs, own_frames, passes  # noqa: E402
 from twomic.model import CheckpointSaver, band_matrix, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from twomic.settings import load_settings  # noqa: E402
 from twomic.target import band_split, processed  # noqa: E402
@@ -31,6 +32,8 @@ MERGED = [CASES[0] + ["twomic.bands=8", "twomic.direction_bands=4"],
           CASES[3] + ["twomic.bands=16", "twomic.direction_bands=8"],
           CASES[2] + ["twomic.bands=8", "twomic.mics=[0]"], CASES[3] + ["twomic.bands=8", "twomic.mics=[0, 1, 2]"]]
 LOOP = [CASES[3] + ["twomic.loop=true"], CASES[1] + ["twomic.loop=true", "twomic.mics=[0]"]]
+LATE = [CASES[3] + ["stft.long_factor=0", "twomic.late_channels=12", "twomic.late_frames=1"],
+        CASES[3] + ["twomic.mics=[0]", "twomic.late_channels=12", "twomic.late_frames=0"]]
 THREE = [CASES[0] + ["twomic.mics=[0, 1, 2]"], CASES[3] + ["twomic.mics=[0, 1, 2]"]]
 
 
@@ -213,7 +216,7 @@ def target_is_a_mastered_voice():
 
 def later_sound_changes_nothing():
     ok = True
-    for case in CASES + MERGED + LOOP:
+    for case in CASES + MERGED + LOOP + LATE:
         cfg = settings(case)
         model, mics = make_model(cfg).eval(), len(cfg["twomic"]["mics"])
         a, b = audio(mics=mics), audio(mics=mics)
@@ -245,10 +248,27 @@ def the_loop_hears_its_own_last_frame():
     return ok
 
 
+def the_late_output_plays_later():
+    """With the same weights the first output is the same, and the second one is
+    the same sound late_frames hops later; and what is judged is their sum."""
+    played = {}
+    for shift in (0, 1):
+        cfg = settings(LATE[0] + [f"twomic.late_frames={shift}"])
+        torch.manual_seed(1)
+        model, wavs = make_model(cfg).eval(), audio()
+        spec, x = features(wavs, cfg)
+        with torch.no_grad():
+            played[shift] = [synthesis(part, cfg["stft"], 6000) for part in add_late(model(x), x, spec, cfg)]
+            total = enhance(model, wavs, cfg)
+    (first, at_once), (same, late) = played[0], played[1]
+    return (torch.equal(first, same) and late.abs().max() > 1e-4 and torch.allclose(late[64:], at_once[:-64], atol=1e-6)
+            and torch.allclose(total, same + late, atol=1e-6))
+
+
 def checkpoints_come_back():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
-        for case in CASES + MERGED + LOOP:
+        for case in CASES + MERGED + LOOP + LATE:
             cfg = settings(case + ["scene.places=[0, 0.01, 0.02]"])
             model = make_model(cfg).eval()
             save_checkpoint(model, cfg, Path(tmp) / "m.pt")
@@ -333,6 +353,8 @@ CHECKS = {
     "refused: loop with bands": lambda: refused(["twomic.loop=true", "twomic.bands=8"], "twomic.loop"),
     "refused: bands without the level input": lambda: refused(
         MERGED[1] + ["model.mag_input=false"], "model.mag_input"),
+    "a second output plays later, and the sum is judged": the_late_output_plays_later,
+    "refused: a second output without a complex mask": lambda: refused(CASES[2] + ["twomic.late_channels=8"], "late_channels"),
     "refused: first microphone left out": lambda: refused(["twomic.mics=[1, 2]"], "twomic.mics"),
 }
 

@@ -27,7 +27,7 @@ from denoiser.features import analysis
 from denoiser.model import LrSchedule, clip_gradients, describe_grad_norms, make_optimizer
 from denoiser.pipeline import loss_fn, target_frames
 
-from .inputs import run_model
+from .inputs import run_model, sum_loss
 from .model import CheckpointSaver, describe, load_checkpoint, make_model
 from .settings import load_settings
 from .target import training_target
@@ -167,7 +167,8 @@ class Loss:
     def __call__(self, model, noisy, target):
         est, pred, x = run_model(model, noisy, self.cfg)
         stft, own = self.cfg["stft"], self.own
-        terms = {"frames": loss_fn(pred, x, target_frames(analysis(target, stft["n_fft"], stft), self.cfg), self.cfg)}
+        goal = target_frames(analysis(target, stft["n_fft"], stft), self.cfg)
+        terms = {"frames": sum_loss(pred, goal, self.cfg) if own["late_channels"] else loss_fn(pred, x, goal, self.cfg)}
         total = own["frame_weight"] * terms["frames"] / own["frame_scale"]
         if self.estoi is not None:
             terms["estoi"] = -self.estoi(est, target).mean()
