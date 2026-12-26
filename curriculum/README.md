@@ -64,17 +64,29 @@ also saves a few scenes as separate `-dry.wav`, `-before.wav` and `-after.wav` f
 
 ## A second output 4 ms later, against rumble
 
-Tried and not worth it. `twomic.late_channels=256` adds a second network of the same size that
-hears the same sound, and whose output plays 4 ms after the 8 ms one and is added to it. One microphone,
-8 ms frames, stages 1 and 2 with 20 more brown noises, one training run each, 60 scenes per noise at -3 dB:
+`twomic.late_channels=256` adds a second network that hears the same sound; its output plays
+`late_frames` hops (4 ms each) after the 8 ms one and is added to it. All numbers: one microphone, 8 ms
+frames, 60 scenes at -3 dB, one training run each.
 
-| Noise removed below 600 Hz | regular | both at 8 ms | 8 + 12 ms |
-|---|---|---|---|
-| brown | 10.6 dB | 10.7 dB | 10.8 dB |
-| hums | 3.1 dB | 2.9 dB | 3.1 dB |
-| real noises (not trained on) | 5.5 dB | 5.8 dB | 5.9 dB |
+**As a mask on the frame it was made from** it gave nothing (0.2 to 0.4 dB below 600 Hz, for twice the
+network), and stayed silent when rewarded for low sound: 8 ms is too short to continue a slow tone.
 
-With the late output muted the removal is no worse: it mostly gives back some low voice.
+**As a make-up output** it helps at the very bottom. With `late_only=true` the trained 8 ms model is locked, so
+muting the late output gives exactly that model. With `late_taps=10` the late output is mixed from the last
+40 ms below 500 Hz. `late_reward=1` pays it for the sum's SNR below 200 Hz. Gain over the locked model:
+
+| | after 10 rounds with the reward | after 10 more without | 20 rounds, never rewarded | as the second, but no extra delay |
+|---|---|---|---|---|
+| noise removed 30-80 Hz: brown | 2.0 dB | 1.2 dB | 1.2 dB | 3.3 dB |
+| 50 Hz hums | 2.9 dB | 2.0 dB | 2.5 dB | 5.2 dB |
+| real noises (not trained on) | 1.2 dB | 0.3 dB | 0.4 dB | 2.5 dB |
+| below 600 Hz: brown | 0.1 dB | 0.2 dB | 0.1 dB | 1.2 dB |
+| real noises | -0.1 dB | -0.1 dB | -0.1 dB | 0.3 dB |
+| clarity: brown | +0.007 | +0.015 | +0.016 | +0.030 |
+| real noises | +0.001 | +0.005 | +0.006 | +0.011 |
+
+So the reward helps only while it is on, and the 4 ms cost more than half of the gain: the past frames are what
+helps. Training the 8 ms model alone for as long changed clarity by -0.015 to +0.002.
 `rumble.py` makes this comparison, `late_level.py` measures how loud the late output is.
 
 ## Goals
